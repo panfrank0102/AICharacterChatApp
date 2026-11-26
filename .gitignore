@@ -37,3 +37,8 @@ deps_download.log
 /verify_story2.ps1
 /release/
 /apk_badging.txt
+/verify_aux_preset.ps1
+/verify_aux_preset2.ps1
+/verify_aux_preset3.ps1
+/inspect_db2.py
+/db_report.json

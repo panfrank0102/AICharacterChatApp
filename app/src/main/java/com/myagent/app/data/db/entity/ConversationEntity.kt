@@ -49,6 +49,12 @@ data class ConversationEntity(
     /** 剧情增强·每次请求发送的最近对话轮次（1~10，默认 2；可随时修改）。 */
     @ColumnInfo(name = "story_rounds")
     val storyRounds: Int = 2,
+    /** 状态栏请求使用的模型预设 id；null 表示跟随主预设。 */
+    @ColumnInfo(name = "status_preset_id")
+    val statusPresetId: Long? = null,
+    /** 剧情总结请求使用的模型预设 id；null 表示跟随主预设。 */
+    @ColumnInfo(name = "story_preset_id")
+    val storyPresetId: Long? = null,
     @ColumnInfo(name = "created_at")
     val createdAt: Long,
     @ColumnInfo(name = "updated_at")

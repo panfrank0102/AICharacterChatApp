@@ -127,6 +127,28 @@ class ChatRepository(
         val apiKey = keyDecryptor(preset.apiKeyEncrypted)
             ?: throw IllegalStateException("API Key 解密失败，请重新保存预设")
 
+        // 状态栏请求与剧情总结请求可分别使用独立预设；未指定则跟随主预设。
+        // 指定了但预设不存在或 Key 解密失败时直接报错（按需求不静默回退）。
+        val statusOverride = if (conversation.statusBarOptimization) {
+            resolveAuxPreset(conversation.statusPresetId, preset, label = "状态栏")
+        } else {
+            null
+        }
+        val storyOverride = if (conversation.storyEnhancement) {
+            resolveAuxPreset(conversation.storyPresetId, preset, label = "剧情总结")
+        } else {
+            null
+        }
+        val statusRequestPreset = statusOverride?.preset ?: preset
+        val statusRequestApiKey = statusOverride?.apiKey ?: apiKey
+        val statusEffortSource = if (statusOverride != null) {
+            statusOverride.preset.reasoningEffort
+        } else {
+            preset.reasoningEffort
+        }
+        val summaryRequestPreset = storyOverride?.preset ?: preset
+        val summaryRequestApiKey = storyOverride?.apiKey ?: apiKey
+
         // 历史消息排除刚插入的用户消息（本轮输入会作为最后一条 user 追加）；
         // 重新生成（persistUserMessage=false）时，最后一条消息就是本轮输入对应的用户消息，
         // 同样排除，避免请求中出现两条相同的用户消息。
@@ -211,8 +233,15 @@ class ChatRepository(
                 throw e
             }
             val messageId = saveAssistant(conversationId, full.toString())
-            generateStorySummary(conversationId, messageId, full.toString(), conversation, preset, apiKey, temperature)
-                ?.let { emit(ChatStreamEvent.SummaryFailed(it)) }
+            generateStorySummary(
+                conversationId = conversationId,
+                messageId = messageId,
+                content = full.toString(),
+                conversation = conversation,
+                preset = summaryRequestPreset,
+                apiKey = summaryRequestApiKey,
+                temperature = temperature,
+            )?.let { emit(ChatStreamEvent.SummaryFailed(it)) }
             emit(ChatStreamEvent.Completed)
             return@flow
         }
@@ -264,7 +293,7 @@ class ChatRepository(
             ChatMessage(role = ROLE_ASSISTANT, content = visibleBody) +
             ChatMessage(role = ROLE_SYSTEM, content = statusInstruction)
         val statusEffort = StatusBarInstructions.resolveStatusReasoningEffort(
-            preset.reasoningEffort,
+            statusEffortSource,
             conversation.statusForceNoThinking,
         )
 
@@ -273,9 +302,9 @@ class ChatRepository(
         var savedContent = visibleBody
         try {
             api.chatStream(
-                preset.baseUrl,
-                apiKey,
-                preset.model,
+                statusRequestPreset.baseUrl,
+                statusRequestApiKey,
+                statusRequestPreset.model,
                 statusMessages,
                 temperature,
                 statusEffort,
@@ -306,8 +335,15 @@ class ChatRepository(
 
         val messageId = saveAssistant(conversationId, savedContent)
         statusFailure?.let { emit(ChatStreamEvent.StatusFailed(it)) }
-        generateStorySummary(conversationId, messageId, savedContent, conversation, preset, apiKey, temperature)
-            ?.let { emit(ChatStreamEvent.SummaryFailed(it)) }
+        generateStorySummary(
+            conversationId = conversationId,
+            messageId = messageId,
+            content = savedContent,
+            conversation = conversation,
+            preset = summaryRequestPreset,
+            apiKey = summaryRequestApiKey,
+            temperature = temperature,
+        )?.let { emit(ChatStreamEvent.SummaryFailed(it)) }
         emit(ChatStreamEvent.Completed)
     }
 
@@ -333,6 +369,33 @@ class ChatRepository(
         val latest = conversationDao.getById(conversationId) ?: return id
         conversationDao.update(latest.copy(updatedAt = now()))
         return id
+    }
+
+    /** 辅助请求（状态栏/剧情总结）解析出的预设与明文 Key。 */
+    private class ResolvedPreset(val preset: ModelPresetEntity, val apiKey: String)
+
+    /**
+     * 解析状态栏/剧情总结请求使用的独立预设。
+     *
+     * @param presetId 会话中保存的辅助预设 id（null=跟随主预设）。
+     * @param mainPreset 本轮的提供者主预设（用于判断"与主预设相同"）。
+     * @param label 错误提示里的用途名称（"状态栏"/"剧情总结"）。
+     * @return 与主预设不同且有效的预设；未指定或与主预设相同时返回 null（跟随主预设）。
+     * @throws IllegalStateException 指定了预设但已被删除或 API Key 解密失败（按需求直接报错，不静默回退）。
+     */
+    private suspend fun resolveAuxPreset(
+        presetId: Long?,
+        mainPreset: ModelPresetEntity,
+        label: String,
+    ): ResolvedPreset? {
+        if (presetId == null || presetId == mainPreset.id) return null
+        val preset = presetDao.getById(presetId)
+            ?: throw IllegalStateException(
+                "所选$label 模型预设已被删除，请到会话设置重新选择或改为跟随主预设",
+            )
+        val apiKey = keyDecryptor(preset.apiKeyEncrypted)
+            ?: throw IllegalStateException("所选$label 模型预设的 API Key 解密失败，请重新保存该预设")
+        return ResolvedPreset(preset, apiKey)
     }
 
     /**

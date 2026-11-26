@@ -116,6 +116,24 @@ class SessionSettingsViewModel(
         updateSettings { it.copy(storyRounds = v.coerceIn(MIN_STORY_ROUNDS, MAX_STORY_ROUNDS)) }
     }
 
+    /**
+     * 设置状态栏请求使用的独立模型预设。
+     *
+     * @param presetId 预设 id；传 null 表示跟随主预设。
+     */
+    fun setStatusPreset(presetId: Long?) {
+        updateSettings { it.copy(statusPresetId = presetId) }
+    }
+
+    /**
+     * 设置剧情总结请求使用的独立模型预设。
+     *
+     * @param presetId 预设 id；传 null 表示跟随主预设。
+     */
+    fun setStoryPreset(presetId: Long?) {
+        updateSettings { it.copy(storyPresetId = presetId) }
+    }
+
     /** 先读取数据库中的最新会话，再只覆盖指定字段后写回，避免覆盖其他并发修改。 */
     private fun updateSettings(transform: (ConversationEntity) -> ConversationEntity) {
         viewModelScope.launch {
@@ -135,6 +153,8 @@ class SessionSettingsViewModel(
                 statusForceNoThinking = updated.statusForceNoThinking,
                 storyBranches = updated.storyBranches,
                 storyRounds = updated.storyRounds,
+                statusPresetId = updated.statusPresetId,
+                storyPresetId = updated.storyPresetId,
             )
         }
     }

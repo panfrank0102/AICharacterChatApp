@@ -122,6 +122,8 @@ class PromptEditViewModel(
                     statusForceNoThinking = conversation.statusForceNoThinking,
                     storyBranches = conversation.storyBranches,
                     storyRounds = conversation.storyRounds,
+                    statusPresetId = conversation.statusPresetId,
+                    storyPresetId = conversation.storyPresetId,
                 )
             }
             onSaved()

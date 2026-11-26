@@ -98,6 +98,14 @@ fun SessionSettingsScreen(
     val selectedPresetName = presets.firstOrNull { preset -> preset.id == conversation?.presetId }?.name
         ?: "继承默认设置"
 
+    // 状态栏/剧情总结请求的独立预设选择（null = 跟随主预设）。
+    var statusPresetMenuExpanded by remember { mutableStateOf(false) }
+    val statusPresetName = presets.firstOrNull { preset -> preset.id == conversation?.statusPresetId }?.name
+        ?: "跟随主预设"
+    var storyPresetMenuExpanded by remember { mutableStateOf(false) }
+    val storyPresetName = presets.firstOrNull { preset -> preset.id == conversation?.storyPresetId }?.name
+        ?: "跟随主预设"
+
     var scanText by rememberSaveable { mutableStateOf(DEFAULT_SCAN_COUNT.toString()) }
     var scanFieldFocused by remember { mutableStateOf(false) }
     LaunchedEffect(conversation?.scanCount) {
@@ -269,6 +277,50 @@ fun SessionSettingsScreen(
                         onCheckedChange = { vm.setStatusForceNoThinking(it) },
                     )
                 }
+                Spacer(Modifier.height(8.dp))
+                Text("状态栏请求模型", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "状态栏请求可选用其他预设（使用该预设的 API 与模型），默认跟随主预设",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { statusPresetMenuExpanded = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = statusPresetName,
+                            modifier = Modifier.weight(1f),
+                            textAlign = TextAlign.Start,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = statusPresetMenuExpanded,
+                        onDismissRequest = { statusPresetMenuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("跟随主预设") },
+                            onClick = {
+                                statusPresetMenuExpanded = false
+                                vm.setStatusPreset(null)
+                            },
+                        )
+                        presets.forEach { preset ->
+                            DropdownMenuItem(
+                                text = { Text(preset.name) },
+                                onClick = {
+                                    statusPresetMenuExpanded = false
+                                    vm.setStatusPreset(preset.id)
+                                },
+                            )
+                        }
+                    }
+                }
                 HorizontalDivider()
             }
             Spacer(Modifier.height(12.dp))
@@ -319,6 +371,50 @@ fun SessionSettingsScreen(
                     )
                     TextButton(onClick = commitStoryRounds) {
                         Text("保存")
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("剧情总结模型", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "剧情总结（含剧情分支）请求可选用其他预设（使用该预设的 API 与模型），默认跟随主预设",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { storyPresetMenuExpanded = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = storyPresetName,
+                            modifier = Modifier.weight(1f),
+                            textAlign = TextAlign.Start,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = storyPresetMenuExpanded,
+                        onDismissRequest = { storyPresetMenuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("跟随主预设") },
+                            onClick = {
+                                storyPresetMenuExpanded = false
+                                vm.setStoryPreset(null)
+                            },
+                        )
+                        presets.forEach { preset ->
+                            DropdownMenuItem(
+                                text = { Text(preset.name) },
+                                onClick = {
+                                    storyPresetMenuExpanded = false
+                                    vm.setStoryPreset(preset.id)
+                                },
+                            )
+                        }
                     }
                 }
                 HorizontalDivider()

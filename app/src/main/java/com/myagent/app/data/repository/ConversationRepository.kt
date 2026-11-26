@@ -30,6 +30,8 @@ class ConversationRepository(private val dao: ConversationDao) {
      * @param statusBarInstruction 状态栏优化·状态栏请求的附加指令；空串表示使用内置默认指令。
      * @param statusForceNoThinking 状态栏优化·是否强制状态栏请求关闭思考模式。
      * @param storyEnhancement 剧情增强：是否开启（创建时决定，创建后不可更改）。
+     * @param statusPresetId 状态栏请求使用的模型预设（null=跟随主预设）。
+     * @param storyPresetId 剧情总结请求使用的模型预设（null=跟随主预设）。
      * @return 新会话 id。
      */
     suspend fun create(
@@ -45,6 +47,8 @@ class ConversationRepository(private val dao: ConversationDao) {
         statusBarInstruction: String = "",
         statusForceNoThinking: Boolean = false,
         storyEnhancement: Boolean = false,
+        statusPresetId: Long? = null,
+        storyPresetId: Long? = null,
     ): Long {
         val now = System.currentTimeMillis()
         return dao.insert(
@@ -61,6 +65,8 @@ class ConversationRepository(private val dao: ConversationDao) {
                 statusBarInstruction = statusBarInstruction,
                 statusForceNoThinking = statusForceNoThinking,
                 storyEnhancement = storyEnhancement,
+                statusPresetId = statusPresetId,
+                storyPresetId = storyPresetId,
                 createdAt = now,
                 updatedAt = now,
             ),
@@ -75,7 +81,8 @@ class ConversationRepository(private val dao: ConversationDao) {
 
     /**
      * 更新会话级设置（预设、提示词、扫描条数、递归深度、用户称呼、状态栏优化、
-     * 剧情分支选择与发送轮次；剧情增强开关不在其中——创建后不可更改）。
+     * 剧情分支选择、发送轮次，以及状态栏/剧情总结的独立模型预设；
+     * 剧情增强开关不在其中——创建后不可更改）。
      */
     suspend fun updateSettings(
         id: Long,
@@ -91,6 +98,8 @@ class ConversationRepository(private val dao: ConversationDao) {
         statusForceNoThinking: Boolean,
         storyBranches: Boolean,
         storyRounds: Int,
+        statusPresetId: Long? = null,
+        storyPresetId: Long? = null,
     ) {
         val existing = dao.getById(id) ?: return
         dao.update(
@@ -107,6 +116,8 @@ class ConversationRepository(private val dao: ConversationDao) {
                 statusForceNoThinking = statusForceNoThinking,
                 storyBranches = storyBranches,
                 storyRounds = storyRounds.coerceIn(1, 10),
+                statusPresetId = statusPresetId,
+                storyPresetId = storyPresetId,
             ),
         )
     }

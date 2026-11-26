@@ -688,6 +688,148 @@ class ChatRepositoryTest {
     }
 
     // ---------------------------------------------------------------------
+    // 状态栏/剧情总结使用独立模型预设
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun sendMessage_statusRequest_usesIndependentPreset() = runBlocking {
+        seedConversation(statusBarOptimization = true, statusPresetId = AUX_PRESET_ID)
+        seedPreset(reasoningEffort = "high")
+        seedPreset(
+            id = AUX_PRESET_ID,
+            name = "辅助预设",
+            baseUrl = AUX_BASE_URL,
+            model = AUX_MODEL,
+            reasoningEffort = "medium",
+            apiKeyEncrypted = AUX_STORED_API_KEY,
+        )
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("正文", "。"))
+            enqueue(chunks = listOf("<StatusBlock><details><summary>状态</summary>ok</details></StatusBlock>"))
+        }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+
+        assertEquals(2, api.requests.size)
+        // 正文请求使用主预设。
+        assertEquals(BASE_URL, api.requests[0].baseUrl)
+        assertEquals(MODEL, api.requests[0].model)
+        assertEquals("high", api.requests[0].reasoningEffort)
+        // 状态栏请求使用独立预设（API/模型/思考强度均来自该预设）。
+        assertEquals(AUX_BASE_URL, api.requests[1].baseUrl)
+        assertEquals(AUX_MODEL, api.requests[1].model)
+        assertEquals(AUX_STORED_API_KEY, api.requests[1].apiKey)
+        assertEquals("medium", api.requests[1].reasoningEffort)
+    }
+
+    @Test
+    fun sendMessage_statusRequest_independentPresetRespectsForceNoThinking() = runBlocking {
+        seedConversation(
+            statusBarOptimization = true,
+            statusPresetId = AUX_PRESET_ID,
+            statusForceNoThinking = true,
+        )
+        seedPreset()
+        seedPreset(
+            id = AUX_PRESET_ID,
+            name = "辅助预设",
+            baseUrl = AUX_BASE_URL,
+            model = AUX_MODEL,
+            reasoningEffort = "high",
+        )
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("正文"))
+            enqueue(chunks = listOf("<StatusBlock><details><summary>状态</summary>ok</details></StatusBlock>"))
+        }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+
+        assertEquals("none", api.requests[1].reasoningEffort)
+    }
+
+    @Test
+    fun sendMessage_storySummary_usesIndependentPreset() = runBlocking {
+        seedConversation(storyEnhancement = true, storyPresetId = AUX_PRESET_ID)
+        seedPreset(reasoningEffort = "high")
+        seedPreset(
+            id = AUX_PRESET_ID,
+            name = "辅助预设",
+            baseUrl = AUX_BASE_URL,
+            model = AUX_MODEL,
+            reasoningEffort = null,
+            apiKeyEncrypted = AUX_STORED_API_KEY,
+        )
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("正文回复"))
+            enqueueComplete("总结内容")
+        }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+
+        val complete = api.completeRequests.single()
+        assertEquals(AUX_BASE_URL, complete.baseUrl)
+        assertEquals(AUX_MODEL, complete.model)
+        assertEquals(AUX_STORED_API_KEY, complete.apiKey)
+        // 辅助预设未设置思考强度 → 总结请求也不设置（规则来源为辅助预设）。
+        assertNull(complete.reasoningEffort)
+        assertEquals("high", api.requests.single().reasoningEffort)
+    }
+
+    @Test
+    fun sendMessage_storySummary_auxPresetWithEffort_forcedToNone() = runBlocking {
+        seedConversation(storyEnhancement = true, storyPresetId = AUX_PRESET_ID)
+        seedPreset()
+        seedPreset(
+            id = AUX_PRESET_ID,
+            name = "辅助预设",
+            baseUrl = AUX_BASE_URL,
+            model = AUX_MODEL,
+            reasoningEffort = "high",
+        )
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("正文回复"))
+            enqueueComplete("总结内容")
+        }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+
+        assertEquals("none", api.completeRequests.single().reasoningEffort)
+    }
+
+    @Test
+    fun sendMessage_auxPresetDeleted_throwsVisibleError() = runBlocking {
+        seedConversation(storyEnhancement = true, storyPresetId = 999L)
+        seedPreset()
+        val api = FakeChatApi().apply { enqueue(chunks = listOf("正文回复")) }
+
+        val error = assertThrowsBlocking(IllegalStateException::class.java) {
+            repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+        }
+
+        assertTrue(error.message.orEmpty().contains("已被删除"))
+        // 主请求未发出；用户消息已落库（修复设置后可重试）。
+        assertTrue(api.requests.isEmpty())
+        assertEquals(1, messageDao.all(CONVERSATION_ID).count { it.role == "user" })
+    }
+
+    @Test
+    fun sendMessage_auxPresetSameAsMain_followsMain() = runBlocking {
+        seedConversation(statusBarOptimization = true, statusPresetId = PRESET_ID)
+        seedPreset(reasoningEffort = "high")
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("正文"))
+            enqueue(chunks = listOf("<StatusBlock><details><summary>状态</summary>ok</details></StatusBlock>"))
+        }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+
+        assertEquals(2, api.requests.size)
+        assertEquals(BASE_URL, api.requests[1].baseUrl)
+        assertEquals(MODEL, api.requests[1].model)
+        assertEquals("high", api.requests[1].reasoningEffort)
+    }
+
+    // ---------------------------------------------------------------------
     // 测试辅助
     // ---------------------------------------------------------------------
 
@@ -723,6 +865,8 @@ class ChatRepositoryTest {
         storyEnhancement: Boolean = false,
         storyBranches: Boolean = false,
         storyRounds: Int = 2,
+        statusPresetId: Long? = null,
+        storyPresetId: Long? = null,
     ) {
         conversationDao.seed(
             ConversationEntity(
@@ -741,20 +885,29 @@ class ChatRepositoryTest {
                 storyEnhancement = storyEnhancement,
                 storyBranches = storyBranches,
                 storyRounds = storyRounds,
+                statusPresetId = statusPresetId,
+                storyPresetId = storyPresetId,
                 createdAt = 0L,
                 updatedAt = 0L,
             ),
         )
     }
 
-    private fun seedPreset(reasoningEffort: String? = null) {
+    private fun seedPreset(
+        id: Long = PRESET_ID,
+        name: String = "测试预设",
+        baseUrl: String = BASE_URL,
+        model: String = MODEL,
+        reasoningEffort: String? = null,
+        apiKeyEncrypted: String = STORED_API_KEY,
+    ) {
         presetDao.seed(
             ModelPresetEntity(
-                id = PRESET_ID,
-                name = "测试预设",
-                baseUrl = BASE_URL,
-                apiKeyEncrypted = STORED_API_KEY,
-                model = MODEL,
+                id = id,
+                name = name,
+                baseUrl = baseUrl,
+                apiKeyEncrypted = apiKeyEncrypted,
+                model = model,
                 reasoningEffort = reasoningEffort,
             ),
         )
@@ -773,6 +926,18 @@ class ChatRepositoryTest {
 
         /** 测试预设 id。 */
         const val PRESET_ID = 10L
+
+        /** 状态栏/剧情总结独立预设 id。 */
+        const val AUX_PRESET_ID = 11L
+
+        /** 独立预设的 BaseURL。 */
+        const val AUX_BASE_URL = "https://aux.example.test/v1"
+
+        /** 独立预设的模型名。 */
+        const val AUX_MODEL = "aux-model"
+
+        /** 独立预设的 API Key 密文（假解密器原样返回）。 */
+        const val AUX_STORED_API_KEY = "aux-encrypted-api-key"
 
         /** 测试 BaseURL。 */
         const val BASE_URL = "https://api.example.test/v1"
