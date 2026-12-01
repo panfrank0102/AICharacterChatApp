@@ -18,6 +18,7 @@ package com.myagent.app.domain.import
  * @property characterVersion 角色版本
  * @property alternateGreetings 备选问候语列表
  * @property worldBook 角色附带的世界书，可能为空
+ * @property chat 本应用导出的聊天记录扩展（导入卡片+聊天记录时非空）
  */
 data class CharacterCard(
     val name: String,
@@ -32,6 +33,7 @@ data class CharacterCard(
     val characterVersion: String = "",
     val alternateGreetings: List<String> = emptyList(),
     val worldBook: WorldBook? = null,
+    val chat: CharacterCardChat? = null,
 )
 
 /**
@@ -82,3 +84,64 @@ data class WorldBookEntry(
  * @param message 面向调用方的中文错误说明
  */
 class CharacterCardParseException(message: String) : Exception(message)
+
+/**
+ * 本应用导出的聊天记录扩展（角色卡 `extensions.myagent_chat`）。
+ *
+ * 仅本应用读写；SillyTavern 等工具会忽略该扩展但原样保留，从而保证导出文件可被本应用重新导入。
+ *
+ * @property version 扩展版本，当前为 1
+ * @property settings 导出时的会话设置（导入时恢复）
+ * @property messages 聊天记录（按时间顺序）
+ */
+data class CharacterCardChat(
+    val version: Int = 1,
+    val settings: CharacterCardChatSettings = CharacterCardChatSettings(),
+    val messages: List<CharacterCardChatMessage> = emptyList(),
+)
+
+/**
+ * 随聊天记录一起导出的会话设置。
+ *
+ * 不包含任何模型预设引用（预设含本机加密的 API Key，跨设备无意义）。
+ *
+ * @property userName 用户称呼（替换 {{user}}）
+ * @property scanCount 世界书扫描条数
+ * @property recursionDepth 世界书递归深度
+ * @property statusBarOptimization 状态栏优化开关
+ * @property statusBodyInstruction 状态栏优化·正文指令
+ * @property statusBarInstruction 状态栏优化·状态栏指令
+ * @property statusForceNoThinking 状态栏请求强制不思考
+ * @property storyEnhancement 剧情增强开关（创建后锁定，导入时随卡恢复）
+ * @property storyBranches 剧情分支选择
+ * @property storyRounds 发送对话轮次
+ */
+data class CharacterCardChatSettings(
+    val userName: String = "用户",
+    val scanCount: Int = 20,
+    val recursionDepth: Int = 2,
+    val statusBarOptimization: Boolean = false,
+    val statusBodyInstruction: String = "",
+    val statusBarInstruction: String = "",
+    val statusForceNoThinking: Boolean = false,
+    val storyEnhancement: Boolean = false,
+    val storyBranches: Boolean = false,
+    val storyRounds: Int = 2,
+)
+
+/**
+ * 随角色卡导出的单条聊天记录。
+ *
+ * @property role 角色（user/assistant）
+ * @property content 消息原文（含状态栏标记等，保持数据库原样）
+ * @property summary 剧情总结（剧情增强会话）
+ * @property branches 剧情分支（换行分隔）
+ * @property createdAt 原始创建时间戳（导入时按导入时间重排，字段保留备查）
+ */
+data class CharacterCardChatMessage(
+    val role: String,
+    val content: String,
+    val summary: String = "",
+    val branches: String = "",
+    val createdAt: Long = 0L,
+)

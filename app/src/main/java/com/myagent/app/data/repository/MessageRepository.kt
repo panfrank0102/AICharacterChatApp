@@ -55,6 +55,34 @@ class MessageRepository(private val dao: MessageDao) {
         dao.updateSummary(messageId, summary, branches.joinToString("\n"))
     }
 
+    /**
+     * 按原样插入一条消息（导入"角色卡+聊天记录"时使用）。
+     *
+     * @param role user/assistant
+     * @param content 消息原文
+     * @param summary 剧情总结
+     * @param branches 剧情分支（换行分隔，来自卡片扩展）
+     * @param createdAt 创建时间（导入时按顺序重排）
+     * @return 新消息 id
+     */
+    suspend fun insertImported(
+        conversationId: Long,
+        role: String,
+        content: String,
+        summary: String,
+        branches: String,
+        createdAt: Long,
+    ): Long = dao.insert(
+        MessageEntity(
+            conversationId = conversationId,
+            role = role,
+            content = content,
+            summary = summary,
+            branches = branches,
+            createdAt = createdAt,
+        ),
+    )
+
     private companion object {
         /** 用户消息的 role 取值。 */
         const val ROLE_USER = "user"

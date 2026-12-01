@@ -18,6 +18,10 @@ interface WorldBookDao {
     @Query("SELECT * FROM worldbook_entry WHERE id = :id")
     suspend fun getById(id: Long): WorldBookEntryEntity?
 
+    /** 一次性读取指定会话的全部世界书条目（含未启用），用于导出角色卡。 */
+    @Query("SELECT * FROM worldbook_entry WHERE conversation_id = :conversationId ORDER BY priority DESC, id ASC")
+    suspend fun getByConversation(conversationId: Long): List<WorldBookEntryEntity>
+
     @Query(
         "SELECT * FROM worldbook_entry WHERE conversation_id = :conversationId " +
             "AND enabled = 1 ORDER BY priority DESC, id ASC"

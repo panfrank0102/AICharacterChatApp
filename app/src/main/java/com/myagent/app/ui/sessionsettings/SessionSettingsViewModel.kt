@@ -5,10 +5,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.myagent.app.data.db.entity.ConversationEntity
 import com.myagent.app.data.db.entity.ModelPresetEntity
+import com.myagent.app.data.repository.CharacterCardExportRepository
 import com.myagent.app.data.repository.ConversationRepository
 import com.myagent.app.data.repository.PresetRepository
 import com.myagent.app.ui.AppGraph
 import com.myagent.app.ui.navigation.Routes
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -17,17 +19,20 @@ import kotlinx.coroutines.launch
 /**
  * 会话设置页的 ViewModel。
  *
- * 负责观察当前会话与全部模型预设，并把预设、世界书扫描条数、世界书递归深度的修改写回会话。
- * 会话提示词与世界书条目通过页面跳转进入各自的页面维护。
+ * 负责观察当前会话与全部模型预设，并把预设、世界书扫描条数、世界书递归深度等设置写回会话；
+ * 同时承担"导出角色卡（JSON）"的组装工作（结果交给界面用 SAF 保存）。
  *
  * @param savedStateHandle 导航参数，必须包含会话 id。
  * @param conversationRepository 会话仓库，默认使用 [AppGraph] 中的单例。
  * @param presetRepository 模型预设仓库，默认使用 [AppGraph] 中的单例。
+ * @param characterCardExportRepository 角色卡导出仓库，默认使用 [AppGraph] 中的单例。
  */
 class SessionSettingsViewModel(
     savedStateHandle: SavedStateHandle,
     private val conversationRepository: ConversationRepository = AppGraph.conversationRepository,
     private val presetRepository: PresetRepository = AppGraph.presetRepository,
+    private val characterCardExportRepository: CharacterCardExportRepository =
+        AppGraph.characterCardExportRepository,
 ) : ViewModel() {
 
     /** 当前会话 id，由导航参数 [Routes.ARG_CONVERSATION_ID] 传入。 */
@@ -43,6 +48,50 @@ class SessionSettingsViewModel(
     val presets: StateFlow<List<ModelPresetEntity>> =
         presetRepository.observeAll()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    /**
+     * 一次待保存的导出结果（界面消费后调用 [consumeExport] 清除）。
+     *
+     * @property fileName 建议的文件名
+     * @property json 角色卡 JSON 文本
+     */
+    data class ExportRequest(val fileName: String, val json: String)
+
+    private val _exportRequest = MutableStateFlow<ExportRequest?>(null)
+
+    /** 待保存的导出结果。 */
+    val exportRequest: StateFlow<ExportRequest?> = _exportRequest
+
+    private val _exportError = MutableStateFlow<String?>(null)
+
+    /** 导出失败提示；界面展示后调用 [clearExportError] 清除。 */
+    val exportError: StateFlow<String?> = _exportError
+
+    /**
+     * 准备导出角色卡。
+     *
+     * @param includeChat 是否附带聊天记录与会话设置
+     */
+    fun prepareExport(includeChat: Boolean) {
+        viewModelScope.launch {
+            try {
+                val file = characterCardExportRepository.export(conversationId, includeChat)
+                _exportRequest.value = ExportRequest(fileName = file.fileName, json = file.json)
+            } catch (e: Exception) {
+                _exportError.value = e.message ?: "导出失败"
+            }
+        }
+    }
+
+    /** 界面保存文件后清除导出请求，避免重复触发。 */
+    fun consumeExport() {
+        _exportRequest.value = null
+    }
+
+    /** 清除导出错误提示。 */
+    fun clearExportError() {
+        _exportError.value = null
+    }
 
     /**
      * 切换当前会话使用的模型预设。

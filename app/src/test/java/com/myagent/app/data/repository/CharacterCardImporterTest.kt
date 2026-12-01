@@ -7,6 +7,9 @@ import com.myagent.app.data.db.entity.ConversationEntity
 import com.myagent.app.data.db.entity.MessageEntity
 import com.myagent.app.data.db.entity.WorldBookEntryEntity
 import com.myagent.app.domain.import.CharacterCard
+import com.myagent.app.domain.import.CharacterCardChat
+import com.myagent.app.domain.import.CharacterCardChatMessage
+import com.myagent.app.domain.import.CharacterCardChatSettings
 import com.myagent.app.domain.import.CharacterCardParser
 import com.myagent.app.domain.import.WorldBook
 import com.myagent.app.domain.import.WorldBookEntry
@@ -136,6 +139,74 @@ class CharacterCardImporterTest {
         assertEquals(false, conversationDao.find(result.conversationId)?.storyEnhancement)
     }
 
+    @Test
+    fun import_withChatLog_restoresSettingsAndMessagesAndIgnoresGreetings() = runBlocking {
+        val card = CharacterCard(
+            name = "聊天角色",
+            description = "设定",
+            postHistoryInstructions = "后置",
+            alternateGreetings = listOf("开场白一"),
+            chat = CharacterCardChat(
+                settings = CharacterCardChatSettings(
+                    userName = "勇者",
+                    scanCount = 5,
+                    recursionDepth = 3,
+                    statusBarOptimization = true,
+                    statusBodyInstruction = "只输出正文",
+                    statusBarInstruction = "输出状态栏",
+                    statusForceNoThinking = true,
+                    storyEnhancement = true,
+                    storyBranches = true,
+                    storyRounds = 3,
+                ),
+                messages = listOf(
+                    CharacterCardChatMessage(role = "user", content = "你好", createdAt = 1L),
+                    CharacterCardChatMessage(
+                        role = "assistant",
+                        content = "你好呀",
+                        summary = "初次见面",
+                        branches = "继续\n离开",
+                        createdAt = 2L,
+                    ),
+                ),
+            ),
+        )
+
+        val result = importer.import(
+            CharacterCardImporter.Options(
+                card = card,
+                selectedGreetingIndexes = setOf(0),
+                customOpening = "自定义开场",
+                storyEnhancement = false,
+            ),
+        )
+
+        // 会话设置以卡片内记录为准
+        val conversation = conversationDao.find(result.conversationId)
+        assertEquals(5, conversation?.scanCount)
+        assertEquals(3, conversation?.recursionDepth)
+        assertEquals("勇者", conversation?.userName)
+        assertEquals(true, conversation?.statusBarOptimization)
+        assertEquals("只输出正文", conversation?.statusBodyInstruction)
+        assertEquals("输出状态栏", conversation?.statusBarInstruction)
+        assertEquals(true, conversation?.statusForceNoThinking)
+        assertEquals(true, conversation?.storyEnhancement)
+        assertEquals(true, conversation?.storyBranches)
+        assertEquals(3, conversation?.storyRounds)
+
+        // 聊天记录原样恢复；开场白与自定义开场被忽略
+        assertEquals(2, result.importedChatMessageCount)
+        val messages = messageDao.all(result.conversationId)
+        assertEquals(2, messages.size)
+        assertEquals("user", messages[0].role)
+        assertEquals("你好", messages[0].content)
+        assertEquals("assistant", messages[1].role)
+        assertEquals("你好呀", messages[1].content)
+        assertEquals("初次见面", messages[1].summary)
+        assertEquals("继续\n离开", messages[1].branches)
+        assertTrue(messages[0].createdAt < messages[1].createdAt)
+    }
+
     // ---------------------------------------------------------------------
     // 内存假 DAO
     // ---------------------------------------------------------------------
@@ -184,6 +255,9 @@ class CharacterCardImporterTest {
             flowOf(all(conversationId))
 
         override suspend fun getById(id: Long): WorldBookEntryEntity? = items.firstOrNull { it.id == id }
+
+        override suspend fun getByConversation(conversationId: Long): List<WorldBookEntryEntity> =
+            all(conversationId)
 
         override suspend fun getEnabledByConversation(conversationId: Long): List<WorldBookEntryEntity> =
             all(conversationId).filter { it.enabled }

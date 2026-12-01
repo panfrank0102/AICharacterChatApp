@@ -3,6 +3,7 @@ package com.myagent.app.ui
 import com.myagent.app.data.db.AppDatabase
 import com.myagent.app.data.prefs.ApiKeyCrypto
 import com.myagent.app.data.repository.ChatRepository
+import com.myagent.app.data.repository.CharacterCardExportRepository
 import com.myagent.app.data.repository.CharacterCardImporter
 import com.myagent.app.data.repository.ConversationRepository
 import com.myagent.app.data.repository.DataStoreSettingsRepository
@@ -57,6 +58,15 @@ object AppGraph {
     /** 角色卡导入器。 */
     val characterCardImporter: CharacterCardImporter by lazy {
         CharacterCardImporter(
+            conversationRepository = conversationRepository,
+            worldbookRepository = worldbookRepository,
+            messageRepository = messageRepository,
+        )
+    }
+
+    /** 角色卡导出器。 */
+    val characterCardExportRepository: CharacterCardExportRepository by lazy {
+        CharacterCardExportRepository(
             conversationRepository = conversationRepository,
             worldbookRepository = worldbookRepository,
             messageRepository = messageRepository,

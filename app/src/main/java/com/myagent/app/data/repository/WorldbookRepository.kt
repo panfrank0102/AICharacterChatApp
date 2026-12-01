@@ -18,6 +18,9 @@ class WorldbookRepository(private val dao: WorldBookDao) {
     /** 读取指定会话中所有已启用的世界书条目。 */
     suspend fun getEnabledByConversation(id: Long): List<WorldBookEntryEntity> = dao.getEnabledByConversation(id)
 
+    /** 一次性读取指定会话的全部世界书条目（含未启用），用于导出角色卡。 */
+    suspend fun getAllByConversation(id: Long): List<WorldBookEntryEntity> = dao.getByConversation(id)
+
     /** 按 id 读取世界书条目，不存在时返回 null。 */
     suspend fun getById(id: Long): WorldBookEntryEntity? = dao.getById(id)
 

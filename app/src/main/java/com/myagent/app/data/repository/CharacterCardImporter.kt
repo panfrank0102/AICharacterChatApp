@@ -9,9 +9,12 @@ import com.myagent.app.domain.import.CharacterCard
  * 1. 新建会话，标题取角色名，会话提示词由卡片的文字设定拼接而成；
  * 2. 把卡片附带世界书的条目逐条写入新会话的世界书：没有关键词的条目也会导入
  *    （关键词留空，用户可后续在世界书中自行补充；未补充前不会触发）；
- * 3. 按用户勾选插入备用开场白（AI 首条消息），最后按需插入自定义开场（用户消息）。
+ * 3. 若卡片带有本应用导出的聊天记录扩展（`extensions.myagent_chat`）：恢复会话设置
+ *    并逐条插入聊天记录（开场白/自定义开场选项被忽略）；否则按用户勾选插入备用开场白
+ *    （AI 首条消息），最后按需插入自定义开场（用户消息）。
  *
- * 会话的扫描条数与递归深度继承角色书声明，未声明时使用需求文档中的默认值。
+ * 会话的扫描条数与递归深度默认继承角色书声明，未声明时使用需求文档中的默认值；
+ * 带聊天记录时以扩展中保存的会话设置为准。
  *
  * @param conversationRepository 会话仓库
  * @param worldbookRepository 世界书仓库
@@ -27,9 +30,9 @@ class CharacterCardImporter(
      * 导入选项。
      *
      * @property card 待导入的角色卡
-     * @property selectedGreetingIndexes 选中的备用开场白下标（从 0 开始）
-     * @property customOpening 自定义开场白，将作为第一条用户消息插入
-     * @property storyEnhancement 是否为新会话开启剧情增强（创建后不可更改）
+     * @property selectedGreetingIndexes 选中的备用开场白下标（从 0 开始；卡片带聊天记录时忽略）
+     * @property customOpening 自定义开场白，将作为第一条用户消息插入（卡片带聊天记录时忽略）
+     * @property storyEnhancement 是否为新会话开启剧情增强（创建后不可更改；卡片带聊天记录时以记录中的设置为准）
      */
     data class Options(
         val card: CharacterCard,
@@ -44,28 +47,41 @@ class CharacterCardImporter(
      * @property conversationId 新建的会话 id
      * @property importedWorldbookCount 写入的世界书条目数（含无关键词条目）
      * @property keywordlessWorldbookCount 其中没有关键词的条目数（导入后需补充关键词才会触发）
+     * @property importedChatMessageCount 从卡片扩展恢复的聊天记录条数（无记录时为 0）
      */
     data class Result(
         val conversationId: Long,
         val importedWorldbookCount: Int,
         val keywordlessWorldbookCount: Int,
+        val importedChatMessageCount: Int = 0,
     )
 
     /**
      * 执行导入。
      *
      * @param options 导入选项
-     * @return 导入结果，含新会话 id 与世界书条目的导入数量、无关键词条目数量
+     * @return 导入结果，含新会话 id、世界书条目数量与聊天记录条数
      */
     suspend fun import(options: Options): Result {
         val card = options.card
         val title = card.name.trim().ifBlank { FALLBACK_TITLE }
         val book = card.worldBook
+        val chat = card.chat?.takeIf { messages -> messages.messages.isNotEmpty() }
 
-        // 角色书声明的扫描条数优先，超出 0..200 时收敛到边界。
-        val scanCount = (book?.scanDepth ?: DEFAULT_SCAN_COUNT).coerceIn(MIN_SCAN_COUNT, MAX_SCAN_COUNT)
-        // 角色书显式关闭递归扫描时深度为 0，否则使用默认递归深度。
-        val recursionDepth = if (book?.recursiveScanning == false) 0 else DEFAULT_RECURSION_DEPTH
+        // 卡片带聊天记录时，以记录中的会话设置为准；否则沿用原有规则（角色书声明 → 默认值）。
+        val settings = chat?.settings
+        val scanCount = if (settings != null) {
+            settings.scanCount.coerceIn(MIN_SCAN_COUNT, MAX_SCAN_COUNT)
+        } else {
+            (book?.scanDepth ?: DEFAULT_SCAN_COUNT).coerceIn(MIN_SCAN_COUNT, MAX_SCAN_COUNT)
+        }
+        val recursionDepth = if (settings != null) {
+            settings.recursionDepth.coerceIn(MIN_RECURSION_DEPTH, MAX_RECURSION_DEPTH)
+        } else if (book?.recursiveScanning == false) {
+            0
+        } else {
+            DEFAULT_RECURSION_DEPTH
+        }
 
         val conversationId = conversationRepository.create(
             title = title,
@@ -74,8 +90,15 @@ class CharacterCardImporter(
             postHistoryPrompt = buildPostHistoryPrompt(card),
             scanCount = scanCount,
             recursionDepth = recursionDepth,
-            userName = DEFAULT_USER_NAME,
-            storyEnhancement = options.storyEnhancement,
+            userName = settings?.userName?.trim().orEmpty().ifBlank { DEFAULT_USER_NAME },
+            statusBarOptimization = settings?.statusBarOptimization ?: false,
+            statusBodyInstruction = settings?.statusBodyInstruction ?: "",
+            statusBarInstruction = settings?.statusBarInstruction ?: "",
+            statusForceNoThinking = settings?.statusForceNoThinking ?: false,
+            storyEnhancement = settings?.storyEnhancement ?: options.storyEnhancement,
+            storyBranches = settings?.storyBranches ?: false,
+            storyRounds = (settings?.storyRounds ?: DEFAULT_STORY_ROUNDS)
+                .coerceIn(MIN_STORY_ROUNDS, MAX_STORY_ROUNDS),
         )
 
         var importedCount = 0
@@ -97,21 +120,39 @@ class CharacterCardImporter(
             importedCount++
         }
 
-        card.alternateGreetings.forEachIndexed { index, greeting ->
-            if (index in options.selectedGreetingIndexes) {
-                messageRepository.insertAssistant(conversationId, greeting.replace("{{char}}", card.name))
+        var importedChatMessageCount = 0
+        if (chat != null) {
+            // 卡片带聊天记录：原样恢复消息（开场白/自定义开场会被忽略，避免重复）。
+            val baseTime = System.currentTimeMillis()
+            chat.messages.forEachIndexed { index, message ->
+                messageRepository.insertImported(
+                    conversationId = conversationId,
+                    role = message.role,
+                    content = message.content,
+                    summary = message.summary,
+                    branches = message.branches,
+                    createdAt = baseTime + index,
+                )
+                importedChatMessageCount++
             }
-        }
+        } else {
+            card.alternateGreetings.forEachIndexed { index, greeting ->
+                if (index in options.selectedGreetingIndexes) {
+                    messageRepository.insertAssistant(conversationId, greeting.replace("{{char}}", card.name))
+                }
+            }
 
-        val customOpening = options.customOpening.trim()
-        if (customOpening.isNotEmpty()) {
-            messageRepository.insertUser(conversationId, customOpening)
+            val customOpening = options.customOpening.trim()
+            if (customOpening.isNotEmpty()) {
+                messageRepository.insertUser(conversationId, customOpening)
+            }
         }
 
         return Result(
             conversationId = conversationId,
             importedWorldbookCount = importedCount,
             keywordlessWorldbookCount = keywordlessCount,
+            importedChatMessageCount = importedChatMessageCount,
         )
     }
 
@@ -128,6 +169,21 @@ class CharacterCardImporter(
 
         /** 角色书未声明递归扫描时使用的递归深度。 */
         private const val DEFAULT_RECURSION_DEPTH = 2
+
+        /** 递归深度下限（0 表示不递归）。 */
+        private const val MIN_RECURSION_DEPTH = 0
+
+        /** 递归深度上限。 */
+        private const val MAX_RECURSION_DEPTH = 5
+
+        /** 发送对话轮次未声明时的默认值。 */
+        private const val DEFAULT_STORY_ROUNDS = 2
+
+        /** 发送对话轮次下限。 */
+        private const val MIN_STORY_ROUNDS = 1
+
+        /** 发送对话轮次上限。 */
+        private const val MAX_STORY_ROUNDS = 10
 
         /** 世界书条目的默认优先级。 */
         private const val DEFAULT_ENTRY_PRIORITY = 10

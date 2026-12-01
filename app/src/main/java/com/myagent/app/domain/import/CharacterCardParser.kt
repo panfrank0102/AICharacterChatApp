@@ -5,6 +5,8 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 
 /**
  * 酒馆（SillyTavern）角色卡解析器。
@@ -24,6 +26,12 @@ object CharacterCardParser {
         ignoreUnknownKeys = true
         isLenient = true
     }
+
+    /** 用户消息的 role 取值。 */
+    private const val ROLE_USER = "user"
+
+    /** AI 回复消息的 role 取值。 */
+    private const val ROLE_ASSISTANT = "assistant"
 
     /** PNG 文件签名：89 50 4E 47 0D 0A 1A 0A。 */
     private val PNG_SIGNATURE = byteArrayOf(
@@ -241,6 +249,7 @@ object CharacterCardParser {
         @SerialName("character_version") val characterVersion: String = "",
         @SerialName("alternate_greetings") val alternateGreetings: List<String> = emptyList(),
         @SerialName("character_book") val characterBook: CharacterBookData? = null,
+        val extensions: JsonObject = JsonObject(emptyMap()),
     )
 
     /** 角色书（character_book）字段。 */
@@ -281,6 +290,80 @@ object CharacterCardParser {
         characterVersion = characterVersion,
         alternateGreetings = alternateGreetings,
         worldBook = characterBook?.toWorldBook(),
+        chat = parseChatExtension(extensions),
+    )
+
+    /**
+     * 解析本应用导出的聊天记录扩展（`extensions.myagent_chat`）。
+     *
+     * 不存在或格式不兼容时返回 null（不影响角色卡本身的导入）。
+     */
+    private fun parseChatExtension(extensions: JsonObject): CharacterCardChat? {
+        val element = extensions[CharacterCardBuilder.CHAT_EXTENSION_KEY] ?: return null
+        return try {
+            val data = JSON.decodeFromJsonElement(ChatExtensionData.serializer(), element)
+            CharacterCardChat(
+                version = data.version,
+                settings = CharacterCardChatSettings(
+                    userName = data.settings.userName,
+                    scanCount = data.settings.scanCount,
+                    recursionDepth = data.settings.recursionDepth,
+                    statusBarOptimization = data.settings.statusBarOptimization,
+                    statusBodyInstruction = data.settings.statusBodyInstruction,
+                    statusBarInstruction = data.settings.statusBarInstruction,
+                    statusForceNoThinking = data.settings.statusForceNoThinking,
+                    storyEnhancement = data.settings.storyEnhancement,
+                    storyBranches = data.settings.storyBranches,
+                    storyRounds = data.settings.storyRounds,
+                ),
+                messages = data.messages
+                    .map { message ->
+                        CharacterCardChatMessage(
+                            role = message.role,
+                            content = message.content,
+                            summary = message.summary,
+                            branches = message.branches,
+                            createdAt = message.createdAt,
+                        )
+                    }
+                    .filter { message -> message.role == ROLE_USER || message.role == ROLE_ASSISTANT },
+            )
+        } catch (error: Exception) {
+            null
+        }
+    }
+
+    /** 本应用聊天记录扩展的 DTO。 */
+    @Serializable
+    private data class ChatExtensionData(
+        val version: Int = 1,
+        val settings: ChatSettingsData = ChatSettingsData(),
+        val messages: List<ChatMessageData> = emptyList(),
+    )
+
+    /** 聊天记录扩展中的会话设置 DTO。 */
+    @Serializable
+    private data class ChatSettingsData(
+        @SerialName("user_name") val userName: String = "用户",
+        @SerialName("scan_count") val scanCount: Int = 20,
+        @SerialName("recursion_depth") val recursionDepth: Int = 2,
+        @SerialName("status_bar_optimization") val statusBarOptimization: Boolean = false,
+        @SerialName("status_body_instruction") val statusBodyInstruction: String = "",
+        @SerialName("status_bar_instruction") val statusBarInstruction: String = "",
+        @SerialName("status_force_no_thinking") val statusForceNoThinking: Boolean = false,
+        @SerialName("story_enhancement") val storyEnhancement: Boolean = false,
+        @SerialName("story_branches") val storyBranches: Boolean = false,
+        @SerialName("story_rounds") val storyRounds: Int = 2,
+    )
+
+    /** 聊天记录扩展中的单条消息 DTO。 */
+    @Serializable
+    private data class ChatMessageData(
+        val role: String = "",
+        val content: String = "",
+        val summary: String = "",
+        val branches: String = "",
+        @SerialName("created_at") val createdAt: Long = 0L,
     )
 
     /** 内部角色书映射为公开领域模型。 */

@@ -30,6 +30,8 @@ class ConversationRepository(private val dao: ConversationDao) {
      * @param statusBarInstruction 状态栏优化·状态栏请求的附加指令；空串表示使用内置默认指令。
      * @param statusForceNoThinking 状态栏优化·是否强制状态栏请求关闭思考模式。
      * @param storyEnhancement 剧情增强：是否开启（创建时决定，创建后不可更改）。
+     * @param storyBranches 剧情分支选择（导入"角色卡+聊天记录"时随卡恢复）。
+     * @param storyRounds 发送对话轮次（导入"角色卡+聊天记录"时随卡恢复）。
      * @param statusPresetId 状态栏请求使用的模型预设（null=跟随主预设）。
      * @param storyPresetId 剧情总结请求使用的模型预设（null=跟随主预设）。
      * @return 新会话 id。
@@ -47,6 +49,8 @@ class ConversationRepository(private val dao: ConversationDao) {
         statusBarInstruction: String = "",
         statusForceNoThinking: Boolean = false,
         storyEnhancement: Boolean = false,
+        storyBranches: Boolean = false,
+        storyRounds: Int = 2,
         statusPresetId: Long? = null,
         storyPresetId: Long? = null,
     ): Long {
@@ -65,6 +69,8 @@ class ConversationRepository(private val dao: ConversationDao) {
                 statusBarInstruction = statusBarInstruction,
                 statusForceNoThinking = statusForceNoThinking,
                 storyEnhancement = storyEnhancement,
+                storyBranches = storyBranches,
+                storyRounds = storyRounds.coerceIn(1, 10),
                 statusPresetId = statusPresetId,
                 storyPresetId = storyPresetId,
                 createdAt = now,

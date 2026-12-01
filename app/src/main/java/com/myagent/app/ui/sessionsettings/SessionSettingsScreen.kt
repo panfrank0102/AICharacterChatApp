@@ -1,5 +1,7 @@
 package com.myagent.app.ui.sessionsettings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +27,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,11 +39,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
@@ -50,6 +56,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.myagent.app.domain.StatusBarInstructions
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /** 扫描条数未加载时的兜底值，与需求文档的默认值一致。 */
 private const val DEFAULT_SCAN_COUNT = 20
@@ -93,6 +100,43 @@ fun SessionSettingsScreen(
     )
     val conversation by vm.conversation.collectAsState()
     val presets by vm.presets.collectAsState()
+    val exportRequest by vm.exportRequest.collectAsState()
+    val exportError by vm.exportError.collectAsState()
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var pendingExport by remember { mutableStateOf<SessionSettingsViewModel.ExportRequest?>(null) }
+    // 导出走系统"另存为"面板：用户自行选择保存位置后写入 JSON 文本。
+    val createDocumentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val request = pendingExport
+        pendingExport = null
+        if (uri != null && request != null) {
+            val written = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { output ->
+                    output.write(request.json.toByteArray(Charsets.UTF_8))
+                } ?: error("无法打开目标文件")
+            }.isSuccess
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    if (written) "已导出：${request.fileName}" else "写入文件失败",
+                )
+            }
+        }
+        vm.consumeExport()
+    }
+    LaunchedEffect(exportRequest) {
+        val request = exportRequest ?: return@LaunchedEffect
+        pendingExport = request
+        createDocumentLauncher.launch(request.fileName)
+    }
+    LaunchedEffect(exportError) {
+        val message = exportError ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        vm.clearExportError()
+    }
 
     var presetMenuExpanded by remember { mutableStateOf(false) }
     val selectedPresetName = presets.firstOrNull { preset -> preset.id == conversation?.presetId }?.name
@@ -154,6 +198,7 @@ fun SessionSettingsScreen(
                 },
             )
         },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -506,6 +551,27 @@ fun SessionSettingsScreen(
                     draggingDepth = null
                     vm.setRecursionDepth(rounded)
                 },
+            )
+
+            Spacer(Modifier.height(16.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(8.dp))
+            Text("导出角色卡", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "导出为酒馆 V3 角色卡 JSON（UTF-8，美化缩进）",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SettingsEntryRow(
+                title = "导出角色卡（JSON）",
+                subtitle = "仅角色卡：名称、提示词与世界书，不含聊天记录",
+                onClick = { vm.prepareExport(includeChat = false) },
+            )
+            SettingsEntryRow(
+                title = "导出角色卡+聊天记录（JSON）",
+                subtitle = "角色卡 + 聊天记录与会话设置（仅本应用可完整导回）",
+                onClick = { vm.prepareExport(includeChat = true) },
             )
         }
     }

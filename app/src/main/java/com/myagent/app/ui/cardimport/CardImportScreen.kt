@@ -143,6 +143,10 @@ private fun CardImportContent(
     var customOpeningChecked by remember { mutableStateOf(false) }
     var customOpeningText by remember { mutableStateOf("") }
 
+    // 卡片内嵌本应用导出的聊天记录时：导入会恢复聊天记录与会话设置，开场白/自定义开场/剧情增强选项不再适用。
+    val chatMessageCount = card.chat?.messages?.size ?: 0
+    val hasChatLog = chatMessageCount > 0
+
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
@@ -178,6 +182,16 @@ private fun CardImportContent(
             )
         }
 
+        // 2.1) 内嵌聊天记录提示（本应用导出的"角色卡+聊天记录"）。
+        if (hasChatLog) {
+            Text(
+                text = "该卡包含 $chatMessageCount 条聊天记录，导入时将一并恢复；" +
+                    "开场白、自定义开场与剧情增强选项已隐藏（会话设置随记录恢复）",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+
         // 3) 导入后的会话提示词预览。
         Text(text = "导入后的会话提示词", style = MaterialTheme.typography.titleSmall)
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -192,8 +206,8 @@ private fun CardImportContent(
             )
         }
 
-        // 4) 备用开场白多选（仅卡片提供备用开场白时显示）。
-        if (card.alternateGreetings.isNotEmpty()) {
+        // 4) 备用开场白多选（仅卡片提供备用开场白且未内嵌聊天记录时显示）。
+        if (!hasChatLog && card.alternateGreetings.isNotEmpty()) {
             Text(
                 text = "备用开场白（可多选，将作为 AI 首条消息插入）",
                 style = MaterialTheme.typography.titleSmall,
@@ -229,51 +243,55 @@ private fun CardImportContent(
             }
         }
 
-        // 5) 自定义开场白。
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(
-                checked = customOpeningChecked,
-                onCheckedChange = { checked -> customOpeningChecked = checked },
-            )
-            Text(
-                text = "自定义开场（将作为第一条用户消息插入）",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-        if (customOpeningChecked) {
-            OutlinedTextField(
-                value = customOpeningText,
-                onValueChange = { text -> customOpeningText = text },
+        // 5) 自定义开场白（内嵌聊天记录时不适用）。
+        if (!hasChatLog) {
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("输入开场内容…") },
-                minLines = 3,
-                maxLines = 4,
-            )
-        }
-
-        // 6) 剧情增强勾选（创建后不可更改）。
-        var storyEnhancement by remember { mutableStateOf(false) }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(
-                checked = storyEnhancement,
-                onCheckedChange = { checked -> storyEnhancement = checked },
-            )
-            Column(modifier = Modifier.weight(1f)) {
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(
+                    checked = customOpeningChecked,
+                    onCheckedChange = { checked -> customOpeningChecked = checked },
+                )
                 Text(
-                    text = "剧情增强",
+                    text = "自定义开场（将作为第一条用户消息插入）",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Text(
-                    text = "开启后不可更改；每轮回复生成剧情总结以节省 Token 与上下文",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            }
+            if (customOpeningChecked) {
+                OutlinedTextField(
+                    value = customOpeningText,
+                    onValueChange = { text -> customOpeningText = text },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("输入开场内容…") },
+                    minLines = 3,
+                    maxLines = 4,
                 )
+            }
+        }
+
+        // 6) 剧情增强勾选（创建后不可更改；内嵌聊天记录时由卡片设置恢复）。
+        var storyEnhancement by remember { mutableStateOf(false) }
+        if (!hasChatLog) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(
+                    checked = storyEnhancement,
+                    onCheckedChange = { checked -> storyEnhancement = checked },
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "剧情增强",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = "开启后不可更改；每轮回复生成剧情总结以节省 Token 与上下文",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 

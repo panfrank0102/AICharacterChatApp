@@ -1133,6 +1133,9 @@ private class FakeWorldBookDao : WorldBookDao {
 
     override suspend fun getById(id: Long): WorldBookEntryEntity? = items.firstOrNull { it.id == id }
 
+    override suspend fun getByConversation(conversationId: Long): List<WorldBookEntryEntity> =
+        items.filter { it.conversationId == conversationId }
+
     override suspend fun getEnabledByConversation(conversationId: Long): List<WorldBookEntryEntity> =
         enabledOf(conversationId)
 

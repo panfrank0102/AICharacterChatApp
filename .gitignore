@@ -42,3 +42,8 @@ deps_download.log
 /verify_aux_preset3.ps1
 /inspect_db2.py
 /db_report.json
+/verify_export_import.ps1
+/verify_export2.ps1
+/verify_import_chat.ps1
+/inspect_card_export.py
+/inspect_db3.py
