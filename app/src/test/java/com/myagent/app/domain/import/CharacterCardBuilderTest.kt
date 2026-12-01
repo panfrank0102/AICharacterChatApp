@@ -11,6 +11,12 @@ import org.junit.Test
  */
 class CharacterCardBuilderTest {
 
+    private companion object {
+        /** 自定义状态栏定义（落库 JSON）样例。 */
+        const val TEMPLATE_JSON =
+            "{\"sections\":[{\"title\":\"角色\",\"fields\":[{\"name\":\"好感度\",\"hint\":\"0~100\",\"initial\":\"50\"}]}]}"
+    }
+
     private fun baseInput(): CharacterCardExportInput = CharacterCardExportInput(
         title = "测试角色",
         systemPrompt = "角色设定全文",
@@ -26,6 +32,8 @@ class CharacterCardBuilderTest {
             storyEnhancement = true,
             storyBranches = true,
             storyRounds = 3,
+            statusTemplate = TEMPLATE_JSON,
+            statusStripTags = "status, 状态",
         ),
         worldBookEntries = listOf(
             WorldBookExportEntry(
@@ -97,6 +105,8 @@ class CharacterCardBuilderTest {
         assertEquals(true, settings?.storyEnhancement)
         assertEquals(true, settings?.storyBranches)
         assertEquals(3, settings?.storyRounds)
+        assertEquals(TEMPLATE_JSON, settings?.statusTemplate)
+        assertEquals("status, 状态", settings?.statusStripTags)
 
         val messages = chat?.messages.orEmpty()
         assertEquals(2, messages.size)

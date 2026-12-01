@@ -52,6 +52,8 @@ class CharacterCardExportRepository(
             storyEnhancement = conversation.storyEnhancement,
             storyBranches = conversation.storyBranches,
             storyRounds = conversation.storyRounds,
+            statusTemplate = conversation.statusTemplate,
+            statusStripTags = conversation.statusStripTags,
         )
 
         val input = CharacterCardExportInput(

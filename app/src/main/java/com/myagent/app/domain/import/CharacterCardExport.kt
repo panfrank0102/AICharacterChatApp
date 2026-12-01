@@ -202,6 +202,8 @@ object CharacterCardBuilder {
         @SerialName("story_enhancement") val storyEnhancement: Boolean = false,
         @SerialName("story_branches") val storyBranches: Boolean = false,
         @SerialName("story_rounds") val storyRounds: Int = 2,
+        @SerialName("status_template") val statusTemplate: String = "",
+        @SerialName("status_strip_tags") val statusStripTags: String = "",
     ) {
         companion object {
             fun from(settings: CharacterCardChatSettings) = SettingsData(
@@ -215,6 +217,8 @@ object CharacterCardBuilder {
                 storyEnhancement = settings.storyEnhancement,
                 storyBranches = settings.storyBranches,
                 storyRounds = settings.storyRounds,
+                statusTemplate = settings.statusTemplate,
+                statusStripTags = settings.statusStripTags,
             )
         }
     }

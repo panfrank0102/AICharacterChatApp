@@ -13,6 +13,7 @@ import com.myagent.app.domain.import.CharacterCardChatSettings
 import com.myagent.app.domain.import.CharacterCardParser
 import com.myagent.app.domain.import.WorldBook
 import com.myagent.app.domain.import.WorldBookEntry
+import com.myagent.app.domain.statusbar.StatusTemplate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -158,6 +159,8 @@ class CharacterCardImporterTest {
                     storyEnhancement = true,
                     storyBranches = true,
                     storyRounds = 3,
+                    statusTemplate = "{\"sections\":[{\"title\":\"角色\",\"fields\":[{\"name\":\"好感度\",\"initial\":\"50\"}]}]}",
+                    statusStripTags = "Status、状态 <status>",
                 ),
                 messages = listOf(
                     CharacterCardChatMessage(role = "user", content = "你好", createdAt = 1L),
@@ -193,6 +196,11 @@ class CharacterCardImporterTest {
         assertEquals(true, conversation?.storyEnhancement)
         assertEquals(true, conversation?.storyBranches)
         assertEquals(3, conversation?.storyRounds)
+        // 自定义状态栏定义随卡恢复（落库为清洗后的 JSON）；剔除标签规范化并去重。
+        val template = StatusTemplate.parse(conversation?.statusTemplate.orEmpty())
+        assertEquals("好感度", template?.sections?.single()?.fields?.single()?.name)
+        assertEquals("50", template?.sections?.single()?.fields?.single()?.initial)
+        assertEquals("Status, 状态", conversation?.statusStripTags)
 
         // 聊天记录原样恢复；开场白与自定义开场被忽略
         assertEquals(2, result.importedChatMessageCount)

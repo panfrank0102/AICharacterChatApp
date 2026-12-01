@@ -6,36 +6,20 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 /**
  * 真实 API 验证测试（开发步骤第 5 步验收）。
  *
- * 从工作区根目录的 "API key.txt" 读取 DeepSeek API Key（不把密钥写入源码）。
+ * 从工作区根目录的 "API key.txt" 读取密钥（不把密钥写入源码）；文件里可用 `URL:`、`model:`
+ * 行指定服务地址与模型，缺省为 DeepSeek 官方（见 [RealApiConfig]）。
  * 找不到密钥文件时跳过（直接返回，不报失败）。
  */
 class OpenAiClientRealApiTest {
 
-    private fun loadApiKey(): String? {
-        val candidates = listOf(
-            File("API key.txt"),
-            File("../API key.txt"),
-            File("app/API key.txt"),
-            File("D:\\Codex\\MyAgent_android\\API key.txt"),
-        )
-        for (f in candidates) {
-            if (f.exists()) {
-                val key = f.readLines().firstOrNull { it.trim().startsWith("sk-") }?.trim()
-                if (!key.isNullOrEmpty()) return key
-            }
-        }
-        return null
-    }
-
     @Test
     fun chatStream_withRealDeepSeekApi_returnsStreamedContent() {
-        val apiKey = loadApiKey()
-        if (apiKey == null) {
+        val config = RealApiConfig.load()
+        if (config == null) {
             println("SKIP: API key file not found")
             return
         }
@@ -44,9 +28,9 @@ class OpenAiClientRealApiTest {
         val client: ChatApi = OpenAiClient()
         val chunks = runBlocking {
             client.chatStream(
-                baseUrl = "https://api.deepseek.com",
-                apiKey = apiKey,
-                model = "deepseek-chat",
+                baseUrl = config.baseUrl,
+                apiKey = config.apiKey,
+                model = config.model,
                 messages = listOf(ChatMessage(role = "user", content = "请用一句话介绍你自己")),
                 temperature = 0.7
             ).toList()
@@ -64,11 +48,12 @@ class OpenAiClientRealApiTest {
      *
      * 使用文档中列出的 deepseek-flash 模型；若密钥无该模型权限会表现为 HTTP 错误，
      * 此时跳过并通过控制台提示（避免把服务端权限问题误判为代码问题）。
+     * 密钥文件指定了其他服务地址时该参数不一定被支持，同样按 HTTP 错误跳过。
      */
     @Test
     fun chatStream_withReasoningEffort_isAcceptedByOfficialApi() {
-        val apiKey = loadApiKey()
-        if (apiKey == null) {
+        val config = RealApiConfig.load()
+        if (config == null) {
             println("SKIP: API key file not found")
             return
         }
@@ -78,8 +63,8 @@ class OpenAiClientRealApiTest {
             try {
                 val chunks = runBlocking {
                     client.chatStream(
-                        baseUrl = "https://api.deepseek.com",
-                        apiKey = apiKey,
+                        baseUrl = config.baseUrl,
+                        apiKey = config.apiKey,
                         model = "deepseek-flash",
                         messages = listOf(ChatMessage(role = "user", content = "用一句话介绍你自己")),
                         temperature = 0.7,

@@ -166,6 +166,17 @@ class SessionSettingsViewModel(
     }
 
     /**
+     * 保存状态栏优化·正文剔除标签（逗号/换行分隔，保存时规范化；清空即只剔除内置 StatusBlock）。
+     *
+     * @param raw 输入框原文。
+     */
+    fun setStatusStripTags(raw: String) {
+        viewModelScope.launch {
+            conversationRepository.updateStatusStripTags(conversationId, raw)
+        }
+    }
+
+    /**
      * 设置状态栏请求使用的独立模型预设。
      *
      * @param presetId 预设 id；传 null 表示跟随主预设。

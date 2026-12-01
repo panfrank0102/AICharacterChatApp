@@ -52,9 +52,14 @@ object Routes {
     /** 角色卡导入预览页。 */
     const val CARD_IMPORT = "cardImport"
 
+    /** 自定义状态栏编辑页。 */
+    const val STATUS_TEMPLATE = "statusTemplate/{$ARG_CONVERSATION_ID}"
+
     fun chat(id: Long): String = "chat/$id"
 
     fun sessionSettings(id: Long): String = "sessionSettings/$id"
+
+    fun statusTemplate(id: Long): String = "statusTemplate/$id"
 
     fun promptEdit(
         conversationId: Long?,

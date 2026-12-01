@@ -11,6 +11,7 @@ import com.myagent.app.domain.PromptAssembler
 import com.myagent.app.domain.StatusBarInstructions
 import com.myagent.app.domain.WorldbookMatcher
 import com.myagent.app.domain.statusbar.StatusBlockParser
+import com.myagent.app.domain.statusbar.StatusTemplate
 import com.myagent.app.domain.story.StoryMessage
 import com.myagent.app.domain.story.StoryRecapBuilder
 import com.myagent.app.domain.story.StorySummaryInstructions
@@ -37,9 +38,10 @@ import kotlinx.coroutines.withContext
  * 6. 请求成功或中途取消/失败时，把已生成内容作为 AI 消息落库。
  *
  * 开启「状态栏优化」的会话在正文流式完成后，再发起一次请求专门流式生成状态栏：
- * - 正文请求末尾临时追加"只输出正文"指令（可自定义），正文里的状态栏标记会被剔除；
- * - 状态栏请求在正文后追加 assistant 正文与"只输出状态栏"指令（可自定义），
- *   沿用会话预设参数（可强制关闭思考模式，见 [StatusBarInstructions]）；
+ * - 正文请求末尾临时追加"只输出正文"指令（可自定义），正文里的状态栏标记
+ *   （内置 StatusBlock 与会话配置的额外标签）会被剔除；
+ * - 状态栏请求在正文后追加 assistant 正文与"只输出状态栏"指令（可自定义；会话定义了
+ *   「自定义状态栏」时按其分区与字段自动生成），沿用会话预设参数（可强制关闭思考模式，见 [StatusBarInstructions]）；
  * - 状态栏生成失败时只保留正文，并通过事件提示界面；
  * - 状态栏生成中被停止时，保留已收到的部分状态栏（自动补齐闭合标签）与正文一起落库。
  *
@@ -246,12 +248,14 @@ class ChatRepository(
             return@flow
         }
 
-        // 状态栏优化：第一阶段——正文流式（剔除状态栏标记）。
+        // 状态栏优化：第一阶段——正文流式（剔除状态栏标记，含用户配置的额外标签）。
+        val stripTags = StatusBlockParser.parseTagNames(conversation.statusStripTags)
+        val statusTemplate = StatusTemplate.parse(conversation.statusTemplate)
         val bodyInstruction = StatusBarInstructions
-            .resolveBodyInstruction(conversation.statusBodyInstruction)
+            .resolveBodyInstruction(conversation.statusBodyInstruction, stripTags)
             .replace("{{user}}", userName)
         val statusInstruction = StatusBarInstructions
-            .resolveStatusInstruction(conversation.statusBarInstruction)
+            .resolveStatusInstruction(conversation.statusBarInstruction, statusTemplate)
             .replace("{{user}}", userName)
         val bodyMessages = finalMessages + ChatMessage(role = ROLE_SYSTEM, content = bodyInstruction)
 
@@ -267,7 +271,7 @@ class ChatRepository(
                 preset.reasoningEffort,
             ).collect { delta ->
                 rawBody.append(delta)
-                val stripped = StatusBlockParser.stripStatusBlocks(rawBody.toString())
+                val stripped = StatusBlockParser.stripStatusBlocks(rawBody.toString(), stripTags)
                 if (stripped.length > visibleBody.length) {
                     emit(ChatStreamEvent.BodyDelta(stripped.substring(visibleBody.length)))
                     visibleBody = stripped

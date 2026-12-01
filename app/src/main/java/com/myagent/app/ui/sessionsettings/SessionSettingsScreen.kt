@@ -55,6 +55,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.myagent.app.domain.StatusBarInstructions
+import com.myagent.app.domain.statusbar.StatusTemplate
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -82,6 +83,7 @@ private const val SCAN_COUNT_MAX_LENGTH = 3
  * @param onOpenWorldbook 打开当前会话的世界书列表页。
  * @param onOpenStatusBodyInstruction 打开状态栏优化·正文指令编辑页，参数为会话 id。
  * @param onOpenStatusBarInstruction 打开状态栏优化·状态栏指令编辑页，参数为会话 id。
+ * @param onOpenStatusTemplate 打开自定义状态栏编辑页，参数为会话 id。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -92,6 +94,7 @@ fun SessionSettingsScreen(
     onOpenWorldbook: () -> Unit,
     onOpenStatusBodyInstruction: (Long) -> Unit,
     onOpenStatusBarInstruction: (Long) -> Unit,
+    onOpenStatusTemplate: (Long) -> Unit,
 ) {
     val vm: SessionSettingsViewModel = viewModel(
         factory = viewModelFactory {
@@ -173,6 +176,22 @@ fun SessionSettingsScreen(
     }
     val commitUserName: () -> Unit = {
         vm.setUserName(userNameText)
+    }
+
+    // 自定义状态栏：摘要文案与正文剔除标签输入。
+    val statusTemplate = remember(conversation?.statusTemplate) {
+        StatusTemplate.parse(conversation?.statusTemplate.orEmpty())
+    }
+    val statusTemplateSummary = statusTemplate?.let { template ->
+        "已定义 ${template.sections.size} 个分区、${template.fieldCount} 个字段"
+    } ?: "未定义（使用默认或文本指令）"
+    var stripTagsText by rememberSaveable { mutableStateOf("") }
+    var stripTagsFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(conversation?.statusStripTags) {
+        conversation?.statusStripTags?.let { tags -> stripTagsText = tags }
+    }
+    val commitStripTags: () -> Unit = {
+        vm.setStatusStripTags(stripTagsText)
     }
 
     var storyRoundsText by rememberSaveable { mutableStateOf(DEFAULT_STORY_ROUNDS.toString()) }
@@ -289,6 +308,11 @@ fun SessionSettingsScreen(
             }
             if (conversation?.statusBarOptimization == true) {
                 SettingsEntryRow(
+                    title = "自定义状态栏",
+                    subtitle = statusTemplateSummary,
+                    onClick = { onOpenStatusTemplate(vm.conversationId) },
+                )
+                SettingsEntryRow(
                     title = "正文指令",
                     subtitle = truncate(
                         text = resolveStatusBodyInstruction(
@@ -300,14 +324,48 @@ fun SessionSettingsScreen(
                 )
                 SettingsEntryRow(
                     title = "状态栏指令",
-                    subtitle = truncate(
-                        text = resolveStatusBarInstruction(
-                            conversation?.statusBarInstruction.orEmpty(),
-                        ).ifBlank { "（使用默认指令）" },
-                        maxLength = 30,
-                    ),
+                    subtitle = if (statusTemplate != null) {
+                        "已启用自定义状态栏，此处内容仅作补充要求"
+                    } else {
+                        truncate(
+                            text = resolveStatusBarInstruction(
+                                conversation?.statusBarInstruction.orEmpty(),
+                            ).ifBlank { "（使用默认指令）" },
+                            maxLength = 30,
+                        )
+                    },
                     onClick = { onOpenStatusBarInstruction(vm.conversationId) },
                 )
+                Spacer(Modifier.height(4.dp))
+                Text("正文剔除标签", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "模型若仍在正文里输出这些标签（如角色卡自带的 status），整块内容会被剔除，" +
+                        "不显示在聊天里。多个用逗号分隔，不区分大小写；StatusBlock 始终会被剔除",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = stripTagsText,
+                        onValueChange = { input -> stripTagsText = input.take(120) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .onFocusChanged { focusState ->
+                                if (stripTagsFocused && !focusState.isFocused) {
+                                    commitStripTags()
+                                }
+                                stripTagsFocused = focusState.isFocused
+                            },
+                        singleLine = true,
+                        placeholder = { Text("如：status, 状态") },
+                    )
+                    TextButton(onClick = commitStripTags) {
+                        Text("保存")
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("状态栏请求强制不思考", style = MaterialTheme.typography.titleSmall)

@@ -161,6 +161,57 @@ class StatusBlockParserTest {
     }
 
     // ------------------------------------------------------------------
+    // 额外剔除标签（stripStatusBlocks(extraTags) / parseTagNames）
+    // ------------------------------------------------------------------
+
+    @Test
+    fun strip_extraTag_removesBlockCaseInsensitively() {
+        val text = "正文一<status>\n好感度：50\n</STATUS>正文二"
+
+        assertEquals("正文一正文二", StatusBlockParser.stripStatusBlocks(text, listOf("Status")))
+    }
+
+    @Test
+    fun strip_extraTag_unclosedDropsRest() {
+        assertEquals("前面", StatusBlockParser.stripStatusBlocks("前面<status>好感度：50", listOf("status")))
+    }
+
+    @Test
+    fun strip_extraTag_doesNotMatchLongerTagName() {
+        // <statuses> 不应被 status 匹配。
+        assertEquals(
+            "甲<statuses>乙</statuses>丙",
+            StatusBlockParser.stripStatusBlocks("甲<statuses>乙</statuses>丙", listOf("status")),
+        )
+    }
+
+    @Test
+    fun strip_extraTag_stripsBothBuiltinAndExtra() {
+        val text = "甲<StatusBlock><details>x</details></StatusBlock>乙<状态>血量</状态>丙"
+
+        assertEquals("甲乙丙", StatusBlockParser.stripStatusBlocks(text, listOf("状态")))
+    }
+
+    @Test
+    fun strip_extraTag_streamingPartialOpenTagHidden() {
+        assertEquals("前面", StatusBlockParser.stripStatusBlocks("前面<stat", listOf("status")))
+    }
+
+    @Test
+    fun parseTagNames_splitsCleansAndDedupes() {
+        assertEquals(
+            listOf("status", "状态"),
+            StatusBlockParser.parseTagNames("<status>, STATUS；</status> 状态\nstatusblock"),
+        )
+    }
+
+    @Test
+    fun parseTagNames_rejectsIllegalAndBlank() {
+        assertEquals(emptyList<String>(), StatusBlockParser.parseTagNames("  ,, a=b  x/y "))
+        assertEquals(emptyList<String>(), StatusBlockParser.parseTagNames(""))
+    }
+
+    // ------------------------------------------------------------------
     // 流式状态栏渐进解析（parseStreamingStatus）
     // ------------------------------------------------------------------
 

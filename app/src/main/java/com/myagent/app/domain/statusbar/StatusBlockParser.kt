@@ -112,24 +112,75 @@ internal object StatusBlockParser {
      * 末尾不完整标签片段。结果做首尾空白裁剪。
      *
      * @param text 原始文本（可能仍在流式增量拼装中）。
+     * @param extraTags 除内置 `StatusBlock` 外还需要剔除的标签名（由 [parseTagNames] 规范化），
+     * 处理规则与 `StatusBlock` 相同。
      * @return 仅剩正文的文本。
      */
-    fun stripStatusBlocks(text: String): String {
+    fun stripStatusBlocks(text: String, extraTags: List<String> = emptyList()): String {
         if (text.isEmpty()) return ""
+        var current = removeTagBlocks(text, statusBlockOpen, statusBlockClose)
+        for (tag in extraTags) {
+            val (open, close) = tagRegexes(tag)
+            current = removeTagBlocks(current, open, close)
+        }
+        return trailingPartialTag.replace(current, "").trim()
+    }
+
+    /**
+     * 把用户输入的标签名列表规范化（状态栏优化·正文剔除标签使用）。
+     *
+     * 支持逗号、顿号、分号、空白与换行分隔，允许带尖括号（`<status>`、`</status>`）；
+     * 丢弃含非法字符的项、与内置 `StatusBlock` 重复的项，以及大小写不敏感的重复项。
+     *
+     * @param raw 用户输入的原文。
+     * @return 规范化后的标签名列表（保留首次出现的写法）。
+     */
+    fun parseTagNames(raw: String): List<String> {
+        val seen = mutableSetOf(BUILTIN_TAG.lowercase())
+        return raw.split(Regex("[,，、;；\\s]+"))
+            .map { token -> token.trim().removePrefix("<").removePrefix("/").removeSuffix(">").trim() }
+            .filter { name -> name.isNotEmpty() && name.length <= MAX_TAG_NAME_LENGTH }
+            .filter { name -> name.none { char -> char in ILLEGAL_TAG_CHARS } }
+            .filter { name -> seen.add(name.lowercase()) }
+    }
+
+    /** 内置状态栏标签名。 */
+    private const val BUILTIN_TAG = "StatusBlock"
+
+    /** 标签名最大长度。 */
+    private const val MAX_TAG_NAME_LENGTH = 40
+
+    /** 标签名中不允许出现的字符。 */
+    private val ILLEGAL_TAG_CHARS = charArrayOf('<', '>', '/', '=', '"', '\'', '`', '&')
+
+    /** 按标签名缓存的开/闭标签正则（流式阶段每个增量都会调用，避免重复编译）。 */
+    private val tagRegexCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Regex, Regex>>()
+
+    private fun tagRegexes(tag: String): Pair<Regex, Regex> = tagRegexCache.getOrPut(tag.lowercase()) {
+        val escaped = Regex.escape(tag)
+        Regex("<$escaped(?:\\s[^>]*)?>", RegexOption.IGNORE_CASE) to
+            Regex("</$escaped\\s*>", RegexOption.IGNORE_CASE)
+    }
+
+    /**
+     * 删除文本中所有 [open]…[close] 配对块；未闭合的块从开标签起丢弃其后全部内容。
+     * 不裁剪空白、不处理末尾残缺标签，由调用方统一收尾。
+     */
+    private fun removeTagBlocks(text: String, open: Regex, close: Regex): String {
         val kept = StringBuilder()
         var cursor = 0
         while (cursor < text.length) {
-            val open = statusBlockOpen.find(text, cursor) ?: break
-            kept.append(text, cursor, open.range.first)
-            val close = statusBlockClose.find(text, open.range.last + 1)
-            if (close == null) {
+            val start = open.find(text, cursor) ?: break
+            kept.append(text, cursor, start.range.first)
+            val end = close.find(text, start.range.last + 1)
+            if (end == null) {
                 // 未闭合：丢弃其后全部内容（状态栏部分不属于正文）。
-                return trailingPartialTag.replace(kept.toString(), "").trim()
+                return kept.toString()
             }
-            cursor = close.range.last + 1
+            cursor = end.range.last + 1
         }
         kept.append(text, cursor, text.length)
-        return trailingPartialTag.replace(kept.toString(), "").trim()
+        return kept.toString()
     }
 
     /**

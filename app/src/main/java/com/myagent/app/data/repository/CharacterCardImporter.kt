@@ -1,6 +1,8 @@
 package com.myagent.app.data.repository
 
 import com.myagent.app.domain.import.CharacterCard
+import com.myagent.app.domain.statusbar.StatusBlockParser
+import com.myagent.app.domain.statusbar.StatusTemplate
 
 /**
  * 角色卡导入器：把一张已解析完成的角色卡一次性落库为完整会话。
@@ -99,6 +101,10 @@ class CharacterCardImporter(
             storyBranches = settings?.storyBranches ?: false,
             storyRounds = (settings?.storyRounds ?: DEFAULT_STORY_ROUNDS)
                 .coerceIn(MIN_STORY_ROUNDS, MAX_STORY_ROUNDS),
+            // 自定义状态栏定义经清洗后落库（格式损坏或无有效字段时视为未定义）。
+            statusTemplate = StatusTemplate.parse(settings?.statusTemplate.orEmpty())?.toJson().orEmpty(),
+            statusStripTags = StatusBlockParser.parseTagNames(settings?.statusStripTags.orEmpty())
+                .joinToString(", "),
         )
 
         var importedCount = 0

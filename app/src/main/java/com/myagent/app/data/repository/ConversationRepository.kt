@@ -2,6 +2,8 @@ package com.myagent.app.data.repository
 
 import com.myagent.app.data.db.dao.ConversationDao
 import com.myagent.app.data.db.entity.ConversationEntity
+import com.myagent.app.domain.statusbar.StatusBlockParser
+import com.myagent.app.domain.statusbar.StatusTemplate
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -34,6 +36,8 @@ class ConversationRepository(private val dao: ConversationDao) {
      * @param storyRounds 发送对话轮次（导入"角色卡+聊天记录"时随卡恢复）。
      * @param statusPresetId 状态栏请求使用的模型预设（null=跟随主预设）。
      * @param storyPresetId 剧情总结请求使用的模型预设（null=跟随主预设）。
+     * @param statusTemplate 自定义状态栏定义（JSON，空串=未定义）。
+     * @param statusStripTags 状态栏优化·正文需要额外剔除的标签名（逗号/换行分隔）。
      * @return 新会话 id。
      */
     suspend fun create(
@@ -53,6 +57,8 @@ class ConversationRepository(private val dao: ConversationDao) {
         storyRounds: Int = 2,
         statusPresetId: Long? = null,
         storyPresetId: Long? = null,
+        statusTemplate: String = "",
+        statusStripTags: String = "",
     ): Long {
         val now = System.currentTimeMillis()
         return dao.insert(
@@ -73,6 +79,8 @@ class ConversationRepository(private val dao: ConversationDao) {
                 storyRounds = storyRounds.coerceIn(1, 10),
                 statusPresetId = statusPresetId,
                 storyPresetId = storyPresetId,
+                statusTemplate = statusTemplate,
+                statusStripTags = statusStripTags,
                 createdAt = now,
                 updatedAt = now,
             ),
@@ -86,9 +94,31 @@ class ConversationRepository(private val dao: ConversationDao) {
     }
 
     /**
+     * 保存会话的自定义状态栏定义。
+     *
+     * @param template 新的定义；清洗后无有效字段时按"未定义"存为空串。
+     */
+    suspend fun updateStatusTemplate(id: Long, template: StatusTemplate) {
+        val existing = dao.getById(id) ?: return
+        dao.update(existing.copy(statusTemplate = template.toJson()))
+    }
+
+    /**
+     * 保存状态栏优化·正文剔除标签。
+     *
+     * @param rawTags 用户输入的标签名原文；规范化后以逗号连接存储（全部非法时存空串）。
+     */
+    suspend fun updateStatusStripTags(id: Long, rawTags: String) {
+        val existing = dao.getById(id) ?: return
+        val normalized = StatusBlockParser.parseTagNames(rawTags).joinToString(", ")
+        dao.update(existing.copy(statusStripTags = normalized))
+    }
+
+    /**
      * 更新会话级设置（预设、提示词、扫描条数、递归深度、用户称呼、状态栏优化、
      * 剧情分支选择、发送轮次，以及状态栏/剧情总结的独立模型预设；
-     * 剧情增强开关不在其中——创建后不可更改）。
+     * 剧情增强开关不在其中——创建后不可更改；自定义状态栏定义与正文剔除标签有各自的更新方法，
+     * 本方法不会改动它们）。
      */
     suspend fun updateSettings(
         id: Long,

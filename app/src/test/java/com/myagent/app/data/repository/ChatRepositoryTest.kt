@@ -10,6 +10,9 @@ import com.myagent.app.data.db.entity.ModelPresetEntity
 import com.myagent.app.data.db.entity.WorldBookEntryEntity
 import com.myagent.app.data.prefs.SettingsDataStore
 import com.myagent.app.domain.StatusBarInstructions
+import com.myagent.app.domain.statusbar.StatusField
+import com.myagent.app.domain.statusbar.StatusTemplate
+import com.myagent.app.domain.statusbar.StatusTemplateSection
 import com.myagent.app.domain.story.StorySummaryInstructions
 import com.myagent.app.network.ApiException
 import com.myagent.app.network.ChatApi
@@ -514,6 +517,109 @@ class ChatRepositoryTest {
     }
 
     @Test
+    fun sendMessage_statusTemplate_generatesStatusInstructionFromStructure() = runBlocking {
+        val template = StatusTemplate(
+            listOf(StatusTemplateSection("角色状态", listOf(StatusField("好感度", "0~100", "50")))),
+        )
+        seedConversation(statusBarOptimization = true, statusTemplate = template.toJson())
+        seedPreset()
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("正文"))
+            enqueue(chunks = listOf("<StatusBlock><details><summary>角色状态</summary>好感度：55</details></StatusBlock>"))
+        }
+
+        val events = repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+
+        // 状态栏请求的指令由结构生成，且包含字段名/说明/初始值；正文请求仍是默认正文指令。
+        val statusInstruction = api.requests[1].messages.last().content
+        assertEquals(StatusBarInstructions.buildTemplateInstruction(template), statusInstruction)
+        assertTrue(statusInstruction.contains("- 好感度：0~100（初始值：50）"))
+        assertEquals(StatusBarInstructions.DEFAULT_BODY_INSTRUCTION, api.requests[0].messages.last().content)
+        // 状态栏照常解析并与正文一起落库。
+        assertTrue(events.none { it is ChatStreamEvent.StatusFailed })
+        val stored = messageDao.all(CONVERSATION_ID)
+        assertTrue(stored[1].content.contains("好感度：55"))
+    }
+
+    @Test
+    fun sendMessage_statusTemplate_customTextInstructionBecomesSupplement() = runBlocking {
+        val template = StatusTemplate(listOf(StatusTemplateSection("甲", listOf(StatusField("乙")))))
+        seedConversation(
+            statusBarOptimization = true,
+            statusBarInstruction = "乙的值不要超过 10",
+            statusTemplate = template.toJson(),
+        )
+        seedPreset()
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("正文"))
+            enqueue(chunks = listOf("<StatusBlock><details><summary>甲</summary>乙：1</details></StatusBlock>"))
+        }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+
+        val statusInstruction = api.requests[1].messages.last().content
+        assertTrue(statusInstruction.startsWith(StatusBarInstructions.buildTemplateInstruction(template)))
+        assertTrue(statusInstruction.endsWith("补充要求：乙的值不要超过 10"))
+    }
+
+    @Test
+    fun sendMessage_brokenStatusTemplate_fallsBackToTextInstruction() = runBlocking {
+        seedConversation(statusBarOptimization = true, statusTemplate = "{broken json")
+        seedPreset()
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("正文"))
+            enqueue(chunks = listOf("<StatusBlock><details><summary>s</summary>```v```</details></StatusBlock>"))
+        }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+
+        assertEquals(
+            StatusBarInstructions.DEFAULT_STATUS_INSTRUCTION,
+            api.requests[1].messages.last().content,
+        )
+    }
+
+    @Test
+    fun sendMessage_stripTags_removedFromBodyStreamAndMentionedInBodyInstruction() = runBlocking {
+        seedConversation(statusBarOptimization = true, statusStripTags = "status")
+        seedPreset()
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("正文一", "<stat", "us>好感度：50</sta", "tus>", "正文二"))
+            enqueue(chunks = listOf("<StatusBlock><details><summary>s</summary>```v```</details></StatusBlock>"))
+        }
+
+        val events = repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+
+        // 正文里的 <status> 块不应出现在流式正文增量与落库内容中。
+        assertEquals("正文一正文二", bodyDeltas(events).joinToString(""))
+        val stored = messageDao.all(CONVERSATION_ID)
+        assertTrue(stored[1].content.startsWith("正文一正文二"))
+        assertFalse(stored[1].content.contains("好感度：50"))
+        // 状态栏请求以剔除后的正文作为 assistant 消息。
+        assertTrue(api.requests[1].messages.any { it.role == "assistant" && it.content == "正文一正文二" })
+        // 默认正文指令里点名了需要避免输出的标签。
+        assertTrue(api.requests[0].messages.last().content.contains("<status>"))
+    }
+
+    @Test
+    fun sendMessage_optimizationOff_ignoresStatusTemplateAndStripTags() = runBlocking {
+        seedConversation(
+            statusBarOptimization = false,
+            statusTemplate = StatusTemplate(
+                listOf(StatusTemplateSection("甲", listOf(StatusField("乙")))),
+            ).toJson(),
+            statusStripTags = "status",
+        )
+        seedPreset()
+        val api = FakeChatApi().apply { enqueue(chunks = listOf("正文<status>x</status>")) }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+
+        assertEquals(1, api.requests.size)
+        assertEquals("正文<status>x</status>", messageDao.all(CONVERSATION_ID)[1].content)
+    }
+
+    @Test
     fun sendMessage_optimizationOff_singleRequestWithoutStatusEvents() = runBlocking {
         seedConversation(statusBarOptimization = false)
         seedPreset()
@@ -867,6 +973,8 @@ class ChatRepositoryTest {
         storyRounds: Int = 2,
         statusPresetId: Long? = null,
         storyPresetId: Long? = null,
+        statusTemplate: String = "",
+        statusStripTags: String = "",
     ) {
         conversationDao.seed(
             ConversationEntity(
@@ -887,6 +995,8 @@ class ChatRepositoryTest {
                 storyRounds = storyRounds,
                 statusPresetId = statusPresetId,
                 storyPresetId = storyPresetId,
+                statusTemplate = statusTemplate,
+                statusStripTags = statusStripTags,
                 createdAt = 0L,
                 updatedAt = 0L,
             ),

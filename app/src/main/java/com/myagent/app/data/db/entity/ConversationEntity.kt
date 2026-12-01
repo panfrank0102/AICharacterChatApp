@@ -55,6 +55,15 @@ data class ConversationEntity(
     /** 剧情总结请求使用的模型预设 id；null 表示跟随主预设。 */
     @ColumnInfo(name = "story_preset_id")
     val storyPresetId: Long? = null,
+    /**
+     * 自定义状态栏定义（[com.myagent.app.domain.statusbar.StatusTemplate] 的 JSON）；
+     * 空串表示未定义，状态栏请求沿用文本指令。
+     */
+    @ColumnInfo(name = "status_template")
+    val statusTemplate: String = "",
+    /** 状态栏优化·正文里需要额外剔除的标签名（逗号/换行分隔，如 "status"）；空串表示只剔除 StatusBlock。 */
+    @ColumnInfo(name = "status_strip_tags")
+    val statusStripTags: String = "",
     @ColumnInfo(name = "created_at")
     val createdAt: Long,
     @ColumnInfo(name = "updated_at")

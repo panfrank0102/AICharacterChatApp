@@ -10,6 +10,7 @@ import com.myagent.app.ui.cardimport.CardImportScreen
 import com.myagent.app.ui.chat.ChatScreen
 import com.myagent.app.ui.conversationlist.ConversationListScreen
 import com.myagent.app.ui.sessionsettings.SessionSettingsScreen
+import com.myagent.app.ui.sessionsettings.StatusTemplateEditScreen
 import com.myagent.app.ui.sessionsettings.WorldbookEntryEditScreen
 import com.myagent.app.ui.sessionsettings.WorldbookListScreen
 import com.myagent.app.ui.settings.GlobalSettingsScreen
@@ -96,7 +97,17 @@ fun AICharacterChatNavHost() {
                 onOpenStatusBarInstruction = { conversationId ->
                     navController.navigate(Routes.promptEdit(conversationId, Routes.PROMPT_KIND_STATUS_BAR))
                 },
+                onOpenStatusTemplate = { conversationId ->
+                    navController.navigate(Routes.statusTemplate(conversationId))
+                },
             )
+        }
+
+        composable(
+            route = Routes.STATUS_TEMPLATE,
+            arguments = listOf(navArgument(Routes.ARG_CONVERSATION_ID) { type = NavType.LongType }),
+        ) {
+            StatusTemplateEditScreen(onBack = { navController.popBackStack() })
         }
 
         composable(

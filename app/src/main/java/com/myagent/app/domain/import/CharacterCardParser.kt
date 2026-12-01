@@ -315,6 +315,8 @@ object CharacterCardParser {
                     storyEnhancement = data.settings.storyEnhancement,
                     storyBranches = data.settings.storyBranches,
                     storyRounds = data.settings.storyRounds,
+                    statusTemplate = data.settings.statusTemplate,
+                    statusStripTags = data.settings.statusStripTags,
                 ),
                 messages = data.messages
                     .map { message ->
@@ -354,6 +356,8 @@ object CharacterCardParser {
         @SerialName("story_enhancement") val storyEnhancement: Boolean = false,
         @SerialName("story_branches") val storyBranches: Boolean = false,
         @SerialName("story_rounds") val storyRounds: Int = 2,
+        @SerialName("status_template") val statusTemplate: String = "",
+        @SerialName("status_strip_tags") val statusStripTags: String = "",
     )
 
     /** 聊天记录扩展中的单条消息 DTO。 */

@@ -115,6 +115,8 @@ data class CharacterCardChat(
  * @property storyEnhancement 剧情增强开关（创建后锁定，导入时随卡恢复）
  * @property storyBranches 剧情分支选择
  * @property storyRounds 发送对话轮次
+ * @property statusTemplate 自定义状态栏定义（JSON 文本，空串=未定义）
+ * @property statusStripTags 状态栏优化·正文需要额外剔除的标签名
  */
 data class CharacterCardChatSettings(
     val userName: String = "用户",
@@ -127,6 +129,8 @@ data class CharacterCardChatSettings(
     val storyEnhancement: Boolean = false,
     val storyBranches: Boolean = false,
     val storyRounds: Int = 2,
+    val statusTemplate: String = "",
+    val statusStripTags: String = "",
 )
 
 /**
