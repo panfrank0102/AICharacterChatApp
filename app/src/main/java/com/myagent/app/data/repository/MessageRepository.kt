@@ -55,9 +55,14 @@ class MessageRepository(private val dao: MessageDao) {
         dao.updateSummary(messageId, summary, branches.joinToString("\n"))
     }
 
-    /** 写回一条消息的剧情总结请求 token 本地估算（剧情增强功能）。 */
-    suspend fun updateStoryUsage(messageId: Long, promptTokens: Int, completionTokens: Int) {
-        dao.updateStoryUsage(messageId, promptTokens, completionTokens)
+    /** 写回一条消息的剧情总结请求 token 消耗（剧情增强功能）。 */
+    suspend fun updateStoryUsage(
+        messageId: Long,
+        promptTokens: Int,
+        completionTokens: Int,
+        estimated: Boolean,
+    ) {
+        dao.updateStoryUsage(messageId, promptTokens, completionTokens, estimated)
     }
 
     /**

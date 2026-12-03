@@ -57,7 +57,9 @@ class StatusTemplateRealApiTest {
                 model = config.model,
                 messages = messages,
                 temperature = 0.7,
-            ).toList().joinToString("")
+            ).toList()
+                .filterIsInstance<ChatStreamItem.Delta>()
+                .joinToString("") { it.text }
         }
     }
 

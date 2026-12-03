@@ -4,6 +4,8 @@ import com.myagent.app.network.dto.ChatCompletionChunk
 import com.myagent.app.network.dto.ChatCompletionResponse
 import com.myagent.app.network.dto.ChatMessage
 import com.myagent.app.network.dto.ChatRequest
+import com.myagent.app.network.dto.StreamOptions
+import com.myagent.app.network.dto.Usage
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -48,7 +50,9 @@ internal val OPEN_AI_JSON: Json = Json {
  * OpenAI 兼容 `/chat/completions` 客户端。
  *
  * 支持 SSE 流式增量返回；若服务端忽略 stream 参数直接返回完整 JSON，
- * 也会解析后一次性发出全部文本。
+ * 也会解析后一次性发出全部文本。流式请求默认携带 `stream_options.include_usage=true`
+ * 以获取服务端 token 用量；若服务端首个分片前就报错（常见于不认识该参数的兼容服务），
+ * 会去掉该参数重试一次。
  *
  * @param client 底层 OkHttp 客户端，默认已配置流式读取不超时。
  */
@@ -57,9 +61,11 @@ class OpenAiClient(private val client: OkHttpClient = defaultClient()) : ChatApi
     private val json = OPEN_AI_JSON
 
     /**
-     * 发起一次聊天请求，并逐段返回模型输出文本。
+     * 发起一次聊天请求，逐段返回文本增量与服务端 token 用量（若服务端返回）。
      *
      * 调用方取消收集即可停止生成；SSE 的每个非空 delta 会立即发出。
+     * 请求先尝试携带 `stream_options.include_usage=true`；若在输出任何分片前收到 HTTP 错误
+     * （可能是不认识该参数），去掉该参数重试一次，仍失败则抛出。
      *
      * @param baseUrl 服务地址，末尾斜杠可有可无。
      * @param apiKey API Key，会以 Bearer 方式放入请求头。
@@ -67,7 +73,7 @@ class OpenAiClient(private val client: OkHttpClient = defaultClient()) : ChatApi
      * @param messages 本次请求的完整消息列表。
      * @param temperature 采样温度。
      * @param reasoningEffort 思考强度（`none`/`low`/`medium`/`high`），null 表示不发送该参数。
-     * @return 增量文本流。
+     * @return 文本增量与最终 token 用量（若有）的事件流。
      * @throws ApiException 网络、HTTP 或解析错误。
      */
     override fun chatStream(
@@ -77,41 +83,58 @@ class OpenAiClient(private val client: OkHttpClient = defaultClient()) : ChatApi
         messages: List<ChatMessage>,
         temperature: Double,
         reasoningEffort: String?,
-    ): Flow<String> = flow {
-        coroutineScope {
-            // 阻塞读取放在 IO 协程中，通过 Channel 把增量送回 Flow 的收集上下文。
-            val chunks = Channel<String>(Channel.UNLIMITED)
-            val producer = launch {
-                try {
-                    streamInto(
-                        baseUrl = baseUrl,
-                        apiKey = apiKey,
-                        model = model,
-                        messages = messages,
-                        temperature = temperature,
-                        reasoningEffort = reasoningEffort,
-                        chunks = chunks,
-                    )
-                    chunks.close()
-                } catch (e: CancellationException) {
-                    chunks.cancel(e)
-                    throw e
-                } catch (e: Exception) {
-                    chunks.close(e)
-                }
-            }
+    ): Flow<ChatStreamItem> = flow {
+        var includeUsage = true
+        while (true) {
+            // 本轮尝试是否已向收集方发出过分片（已开始输出的错误不重试，避免内容重复）。
+            var emitted = false
             try {
-                for (chunk in chunks) {
-                    emit(chunk)
+                coroutineScope {
+                    // 阻塞读取放在 IO 协程中，通过 Channel 把增量送回 Flow 的收集上下文。
+                    val chunks = Channel<ChatStreamItem>(Channel.UNLIMITED)
+                    val producer = launch {
+                        try {
+                            streamInto(
+                                baseUrl = baseUrl,
+                                apiKey = apiKey,
+                                model = model,
+                                messages = messages,
+                                temperature = temperature,
+                                reasoningEffort = reasoningEffort,
+                                includeUsage = includeUsage,
+                                chunks = chunks,
+                            )
+                            chunks.close()
+                        } catch (e: CancellationException) {
+                            chunks.cancel(e)
+                            throw e
+                        } catch (e: Exception) {
+                            chunks.close(e)
+                        }
+                    }
+                    try {
+                        for (chunk in chunks) {
+                            emitted = true
+                            emit(chunk)
+                        }
+                    } finally {
+                        producer.cancel()
+                    }
                 }
-            } finally {
-                producer.cancel()
+                return@flow
+            } catch (e: ApiException) {
+                // 仅在"尚未输出任何分片 + 可能是 stream_options 不被支持"时去掉参数重试一次。
+                if (includeUsage && !emitted && e.kind == Kind.HTTP) {
+                    includeUsage = false
+                    continue
+                }
+                throw e
             }
         }
     }
 
     /**
-     * 发起一次非流式聊天请求并返回完整回复文本。
+     * 发起一次非流式聊天请求，返回完整回复文本与服务端 token 用量（未返回时为 null）。
      *
      * @param baseUrl 服务地址，末尾斜杠可有可无。
      * @param apiKey API Key，会以 Bearer 方式放入请求头。
@@ -119,7 +142,6 @@ class OpenAiClient(private val client: OkHttpClient = defaultClient()) : ChatApi
      * @param messages 本次请求的完整消息列表。
      * @param temperature 采样温度。
      * @param reasoningEffort 思考强度（`none`/`low`/`medium`/`high` 等），null 表示不发送该参数。
-     * @return 完整回复文本；模型未输出内容时返回空串。
      * @throws ApiException 网络、HTTP 或解析错误。
      */
     override suspend fun complete(
@@ -129,7 +151,7 @@ class OpenAiClient(private val client: OkHttpClient = defaultClient()) : ChatApi
         messages: List<ChatMessage>,
         temperature: Double,
         reasoningEffort: String?,
-    ): String = withContext(Dispatchers.IO) {
+    ): ChatCompletionResult = withContext(Dispatchers.IO) {
         val request = buildRequest(
             baseUrl = baseUrl,
             apiKey = apiKey,
@@ -147,8 +169,11 @@ class OpenAiClient(private val client: OkHttpClient = defaultClient()) : ChatApi
                     throw mapHttpError(response.code, errorBody)
                 }
                 val body = response.body.string()
-                json.decodeFromString<ChatCompletionResponse>(body)
-                    .choices.firstOrNull()?.message?.content.orEmpty()
+                val parsed = json.decodeFromString<ChatCompletionResponse>(body)
+                ChatCompletionResult(
+                    content = parsed.choices.firstOrNull()?.message?.content.orEmpty(),
+                    usage = parsed.usage?.toChatUsage(),
+                )
             }
         } catch (e: ApiException) {
             throw e
@@ -166,7 +191,8 @@ class OpenAiClient(private val client: OkHttpClient = defaultClient()) : ChatApi
         messages: List<ChatMessage>,
         temperature: Double,
         reasoningEffort: String?,
-        chunks: SendChannel<String>,
+        includeUsage: Boolean,
+        chunks: SendChannel<ChatStreamItem>,
     ) {
         withContext(Dispatchers.IO) {
             try {
@@ -177,6 +203,7 @@ class OpenAiClient(private val client: OkHttpClient = defaultClient()) : ChatApi
                     messages = messages,
                     temperature = temperature,
                     reasoningEffort = reasoningEffort,
+                    includeUsage = includeUsage,
                 )
                 val call = client.newCall(request)
                 // 取消收集时主动取消 OkHttp 调用，避免阻塞在未设置超时的读取上。
@@ -213,7 +240,9 @@ class OpenAiClient(private val client: OkHttpClient = defaultClient()) : ChatApi
         }
     }
 
-    private suspend fun readSse(source: BufferedSource, chunks: SendChannel<String>) {
+    private suspend fun readSse(source: BufferedSource, chunks: SendChannel<ChatStreamItem>) {
+        // 服务端通常只在最后一个 chunk 返回 usage（choices 为空），这里记录最后一个非空值。
+        var usage: ChatUsage? = null
         while (true) {
             currentCoroutineContext().ensureActive()
             val line = source.readUtf8Line() ?: break
@@ -226,19 +255,22 @@ class OpenAiClient(private val client: OkHttpClient = defaultClient()) : ChatApi
             } catch (e: SerializationException) {
                 continue
             }
+            chunk.usage?.let { usage = it.toChatUsage() }
             val content = chunk.choices.firstOrNull()?.delta?.content
             if (!content.isNullOrEmpty()) {
-                chunks.send(content)
+                chunks.send(ChatStreamItem.Delta(content))
             }
         }
+        usage?.let { chunks.send(ChatStreamItem.Usage(it)) }
     }
 
-    private suspend fun emitWholeResponse(body: String, chunks: SendChannel<String>) {
+    private suspend fun emitWholeResponse(body: String, chunks: SendChannel<ChatStreamItem>) {
         val response = json.decodeFromString<ChatCompletionResponse>(body)
         val content = response.choices.firstOrNull()?.message?.content
         if (!content.isNullOrEmpty()) {
-            chunks.send(content)
+            chunks.send(ChatStreamItem.Delta(content))
         }
+        response.usage?.let { chunks.send(ChatStreamItem.Usage(it.toChatUsage())) }
     }
 
     private fun buildRequest(
@@ -249,6 +281,7 @@ class OpenAiClient(private val client: OkHttpClient = defaultClient()) : ChatApi
         temperature: Double,
         reasoningEffort: String?,
         stream: Boolean = true,
+        includeUsage: Boolean = true,
     ): Request {
         val url = baseUrl.trimEnd('/') + "/chat/completions"
         val payload = json.encodeToString(
@@ -258,6 +291,8 @@ class OpenAiClient(private val client: OkHttpClient = defaultClient()) : ChatApi
                 stream = stream,
                 temperature = temperature,
                 reasoningEffort = reasoningEffort,
+                // 非流式响应本身携带 usage，无需 stream_options。
+                streamOptions = if (stream) StreamOptions(includeUsage) else null,
             ),
         )
         return Request.Builder()
@@ -278,6 +313,9 @@ class OpenAiClient(private val client: OkHttpClient = defaultClient()) : ChatApi
         }
         return ApiException(kind, "HTTP $code: $body")
     }
+
+    /** 把 DTO 用量转换为网络层用量模型。 */
+    private fun Usage.toChatUsage(): ChatUsage = ChatUsage(promptTokens, completionTokens)
 
     companion object {
         /**

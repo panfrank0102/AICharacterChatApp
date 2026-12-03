@@ -17,6 +17,9 @@ import com.myagent.app.domain.statusbar.StatusTemplateSection
 import com.myagent.app.domain.story.StorySummaryInstructions
 import com.myagent.app.network.ApiException
 import com.myagent.app.network.ChatApi
+import com.myagent.app.network.ChatCompletionResult
+import com.myagent.app.network.ChatStreamItem
+import com.myagent.app.network.ChatUsage
 import com.myagent.app.network.Kind
 import com.myagent.app.network.dto.ChatMessage
 import kotlinx.coroutines.CancellationException
@@ -203,7 +206,7 @@ class ChatRepositoryTest {
     }
 
     // ---------------------------------------------------------------------
-    // token 估算落库（正文 / 状态栏 / 剧情总结）
+    // token 消耗落库（服务端 usage 优先 / 本地估算兜底）
     // ---------------------------------------------------------------------
 
     @Test
@@ -224,10 +227,29 @@ class ChatRepositoryTest {
         assertEquals("assistant", stored.role)
         assertEquals(expectedPrompt, stored.bodyPromptTokens)
         assertEquals(TokenEstimator.estimate("你好"), stored.bodyCompletionTokens)
+        assertEquals("服务端未返回 usage，应标记为本地估算", true, stored.bodyTokensEstimated)
         assertNull("未开启状态栏优化时不应记录状态栏 token", stored.statusPromptTokens)
         assertNull(stored.statusCompletionTokens)
+        assertNull(stored.statusTokensEstimated)
         assertNull("未开启剧情增强时不应记录剧情总结 token", stored.storyPromptTokens)
         assertNull(stored.storyCompletionTokens)
+        assertNull(stored.storyTokensEstimated)
+    }
+
+    @Test
+    fun sendMessage_serverUsage_takesPrecedenceOverLocalEstimate() = runBlocking {
+        seedConversation()
+        seedPreset()
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("你好"), usage = ChatUsage(promptTokens = 1234, completionTokens = 56))
+        }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "你好呀").toList()
+
+        val stored = messageDao.all(CONVERSATION_ID).last()
+        assertEquals(1234, stored.bodyPromptTokens)
+        assertEquals(56, stored.bodyCompletionTokens)
+        assertEquals("服务端返回用量时不应标记为估算", false, stored.bodyTokensEstimated)
     }
 
     @Test
@@ -248,6 +270,7 @@ class ChatRepositoryTest {
         val stored = messageDao.all(CONVERSATION_ID).last()
         assertNotNull("部分内容已落库，应记录发送 token", stored.bodyPromptTokens)
         assertEquals(TokenEstimator.estimate("部分内容"), stored.bodyCompletionTokens)
+        assertEquals("无服务端 usage 时标记为本地估算", true, stored.bodyTokensEstimated)
     }
 
     @Test
@@ -278,12 +301,58 @@ class ChatRepositoryTest {
             stored.bodyPromptTokens,
         )
         assertEquals(TokenEstimator.estimate("你好"), stored.bodyCompletionTokens)
+        assertEquals(true, stored.bodyTokensEstimated)
         assertEquals(
             statusRequest.messages.sumOf { TokenEstimator.estimate(it.content) },
             stored.statusPromptTokens,
         )
         assertEquals(TokenEstimator.estimate(statusText), stored.statusCompletionTokens)
+        assertEquals(true, stored.statusTokensEstimated)
         assertNull(stored.storyPromptTokens)
+    }
+
+    @Test
+    fun sendMessage_statusOptimization_prefersServerUsageForBothRequests() = runBlocking {
+        seedConversation(statusBarOptimization = true)
+        seedPreset()
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("你", "好"), usage = ChatUsage(900, 100))
+            enqueue(
+                chunks = listOf("<StatusBlock><details><summary>s</summary>```天空：晴朗```</details></StatusBlock>"),
+                usage = ChatUsage(500, 50),
+            )
+        }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+
+        val stored = messageDao.all(CONVERSATION_ID).last()
+        assertEquals(900, stored.bodyPromptTokens)
+        assertEquals(100, stored.bodyCompletionTokens)
+        assertEquals(false, stored.bodyTokensEstimated)
+        assertEquals(500, stored.statusPromptTokens)
+        assertEquals(50, stored.statusCompletionTokens)
+        assertEquals(false, stored.statusTokensEstimated)
+    }
+
+    @Test
+    fun sendMessage_mixesServerUsageAndEstimatePerRequest() = runBlocking {
+        seedConversation(statusBarOptimization = true)
+        seedPreset()
+        val api = FakeChatApi().apply {
+            // 正文未返回 usage（如服务端不支持）→ 估算；状态栏返回 usage → 真实值。
+            enqueue(chunks = listOf("正文"))
+            enqueue(
+                chunks = listOf("<StatusBlock><details><summary>s</summary>```天空：晴朗```</details></StatusBlock>"),
+                usage = ChatUsage(500, 50),
+            )
+        }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+
+        val stored = messageDao.all(CONVERSATION_ID).last()
+        assertEquals(true, stored.bodyTokensEstimated)
+        assertEquals(false, stored.statusTokensEstimated)
+        assertEquals(500, stored.statusPromptTokens)
     }
 
     @Test
@@ -302,6 +371,7 @@ class ChatRepositoryTest {
         assertEquals("正文", stored.content)
         assertNotNull("状态栏请求已发送，应记录发送 token", stored.statusPromptTokens)
         assertEquals(TokenEstimator.estimate(partialStatus), stored.statusCompletionTokens)
+        assertEquals("失败时无服务端 usage，标记为本地估算", true, stored.statusTokensEstimated)
     }
 
     @Test
@@ -324,6 +394,24 @@ class ChatRepositoryTest {
             stored.storyPromptTokens,
         )
         assertEquals(TokenEstimator.estimate(reply), stored.storyCompletionTokens)
+        assertEquals(true, stored.storyTokensEstimated)
+    }
+
+    @Test
+    fun sendMessage_storyEnhancement_prefersServerUsage() = runBlocking {
+        seedConversation(storyEnhancement = true)
+        seedPreset()
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("回复正文"))
+            enqueueComplete("总结：测试总结", usage = ChatUsage(300, 40))
+        }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+
+        val stored = messageDao.all(CONVERSATION_ID).last()
+        assertEquals(300, stored.storyPromptTokens)
+        assertEquals(40, stored.storyCompletionTokens)
+        assertEquals(false, stored.storyTokensEstimated)
     }
 
     @Test
@@ -341,6 +429,7 @@ class ChatRepositoryTest {
         val stored = messageDao.all(CONVERSATION_ID).last()
         assertNotNull("总结请求已发送，应记录发送 token", stored.storyPromptTokens)
         assertEquals(0, stored.storyCompletionTokens)
+        assertEquals(true, stored.storyTokensEstimated)
     }
 
     @Test
@@ -1345,12 +1434,18 @@ private class FakeMessageDao : MessageDao {
         }
     }
 
-    override suspend fun updateStoryUsage(id: Long, promptTokens: Int?, completionTokens: Int?) {
+    override suspend fun updateStoryUsage(
+        id: Long,
+        promptTokens: Int?,
+        completionTokens: Int?,
+        estimated: Boolean?,
+    ) {
         val index = items.indexOfFirst { it.id == id }
         if (index >= 0) {
             items[index] = items[index].copy(
                 storyPromptTokens = promptTokens,
                 storyCompletionTokens = completionTokens,
+                storyTokensEstimated = estimated,
             )
         }
     }
@@ -1440,20 +1535,34 @@ private class FakeSettingsRepository(
 private class FakeChatApi : ChatApi {
 
     val requests = mutableListOf<RecordedRequest>()
-    private val responses = ArrayDeque<Pair<List<String>, Exception?>>()
+    private val responses = ArrayDeque<StreamResponse>()
 
     /** 非流式请求记录。 */
     val completeRequests = mutableListOf<CompleteRequest>()
-    private val completeResponses = ArrayDeque<Pair<String, Exception?>>()
+    private val completeResponses = ArrayDeque<CompleteResponse>()
 
-    /** 追加一次流式响应：先发完 [chunks] 再抛出 [failure]（可为 null）。 */
-    fun enqueue(chunks: List<String> = emptyList(), failure: Exception? = null) {
-        responses.addLast(chunks to failure)
+    /**
+     * 追加一次流式响应：先发完 [chunks]，再发服务端 [usage]（若有），最后抛出 [failure]（若有）。
+     *
+     * @param usage 模拟服务端返回的 token 用量；null 表示服务端未返回（走本地估算）。
+     */
+    fun enqueue(
+        chunks: List<String> = emptyList(),
+        failure: Exception? = null,
+        usage: ChatUsage? = null,
+    ) {
+        responses.addLast(StreamResponse(chunks, failure, usage))
     }
 
-    /** 追加一次非流式响应：返回 [reply]，或抛出 [failure]（可为 null）。 */
-    fun enqueueComplete(reply: String, failure: Exception? = null) {
-        completeResponses.addLast(reply to failure)
+    /**
+     * 追加一次非流式响应：返回 [reply] 与 [usage]，或抛出 [failure]（可为 null）。
+     */
+    fun enqueueComplete(
+        reply: String,
+        failure: Exception? = null,
+        usage: ChatUsage? = null,
+    ) {
+        completeResponses.addLast(CompleteResponse(reply, failure, usage))
     }
 
     override fun chatStream(
@@ -1463,13 +1572,18 @@ private class FakeChatApi : ChatApi {
         messages: List<ChatMessage>,
         temperature: Double,
         reasoningEffort: String?,
-    ): Flow<String> = flow {
+    ): Flow<ChatStreamItem> = flow {
         requests.add(RecordedRequest(baseUrl, apiKey, model, messages, temperature, reasoningEffort))
-        val (chunks, failure) = if (responses.isEmpty()) emptyList<String>() to null else responses.removeFirst()
-        for (chunk in chunks) {
-            emit(chunk)
+        val response = if (responses.isEmpty()) {
+            StreamResponse(emptyList(), null, null)
+        } else {
+            responses.removeFirst()
         }
-        failure?.let { throw it }
+        for (chunk in response.chunks) {
+            emit(ChatStreamItem.Delta(chunk))
+        }
+        response.usage?.let { emit(ChatStreamItem.Usage(it)) }
+        response.failure?.let { throw it }
     }
 
     override suspend fun complete(
@@ -1479,13 +1593,31 @@ private class FakeChatApi : ChatApi {
         messages: List<ChatMessage>,
         temperature: Double,
         reasoningEffort: String?,
-    ): String {
+    ): ChatCompletionResult {
         completeRequests.add(CompleteRequest(baseUrl, apiKey, model, messages, temperature, reasoningEffort))
-        val (reply, failure) = if (completeResponses.isEmpty()) "" to null else completeResponses.removeFirst()
-        failure?.let { throw it }
-        return reply
+        val response = if (completeResponses.isEmpty()) {
+            CompleteResponse("", null, null)
+        } else {
+            completeResponses.removeFirst()
+        }
+        response.failure?.let { throw it }
+        return ChatCompletionResult(response.reply, response.usage)
     }
 }
+
+/** 假流式响应：分片 + 可选失败 + 可选服务端用量。 */
+private data class StreamResponse(
+    val chunks: List<String>,
+    val failure: Exception?,
+    val usage: ChatUsage?,
+)
+
+/** 假非流式响应：回复 + 可选失败 + 可选服务端用量。 */
+private data class CompleteResponse(
+    val reply: String,
+    val failure: Exception?,
+    val usage: ChatUsage?,
+)
 
 /** 假 [ChatApi] 记录下来的单次流式请求参数。 */
 private data class RecordedRequest(

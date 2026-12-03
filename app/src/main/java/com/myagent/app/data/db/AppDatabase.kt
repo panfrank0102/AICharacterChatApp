@@ -23,8 +23,9 @@ import com.myagent.app.data.db.entity.WorldBookEntryEntity
  * 3→4（会话新增后置提示词字段）、4→5（会话新增状态栏优化字段）、
  * 5→6（消息新增剧情总结/分支字段、会话新增剧情增强字段）、
  * 6→7（会话新增状态栏/剧情总结独立模型预设字段）、
- * 7→8（会话新增自定义状态栏定义与正文剔除标签字段）
- * 与 8→9（消息新增正文/状态栏/剧情总结三路请求的 token 估算字段）的显式迁移；
+ * 7→8（会话新增自定义状态栏定义与正文剔除标签字段）、
+ * 8→9（消息新增正文/状态栏/剧情总结三路请求的 token 字段）
+ * 与 9→10（消息新增三路 token 的"是否本地估算"标记字段）的显式迁移；
  * 其余版本变化仍采用重建表策略（[RoomDatabase.Builder.fallbackToDestructiveMigration]）。
  */
 @Database(
@@ -34,7 +35,7 @@ import com.myagent.app.data.db.entity.WorldBookEntryEntity
         MessageEntity::class,
         WorldBookEntryEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -121,6 +122,15 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** 9 → 10：消息新增三路 token 的"是否本地估算"标记（true=估算，null=未记录/服务端真实值）。 */
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE message ADD COLUMN body_tokens_estimated INTEGER")
+                db.execSQL("ALTER TABLE message ADD COLUMN status_tokens_estimated INTEGER")
+                db.execSQL("ALTER TABLE message ADD COLUMN story_tokens_estimated INTEGER")
+            }
+        }
+
         /** 使用 Application Context 创建（或复用）数据库单例。 */
         fun init(context: Context) {
             synchronized(this) {
@@ -139,6 +149,7 @@ abstract class AppDatabase : RoomDatabase() {
                             MIGRATION_6_7,
                             MIGRATION_7_8,
                             MIGRATION_8_9,
+                            MIGRATION_9_10,
                         )
                         .fallbackToDestructiveMigration(dropAllTables = true)
                         .build()

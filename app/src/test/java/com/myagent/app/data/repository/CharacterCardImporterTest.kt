@@ -327,12 +327,18 @@ class CharacterCardImporterTest {
             }
         }
 
-        override suspend fun updateStoryUsage(id: Long, promptTokens: Int?, completionTokens: Int?) {
+        override suspend fun updateStoryUsage(
+            id: Long,
+            promptTokens: Int?,
+            completionTokens: Int?,
+            estimated: Boolean?,
+        ) {
             val index = items.indexOfFirst { it.id == id }
             if (index >= 0) {
                 items[index] = items[index].copy(
                     storyPromptTokens = promptTokens,
                     storyCompletionTokens = completionTokens,
+                    storyTokensEstimated = estimated,
                 )
             }
         }

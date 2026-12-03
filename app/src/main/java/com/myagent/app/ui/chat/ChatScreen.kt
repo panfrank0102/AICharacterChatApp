@@ -536,28 +536,47 @@ private fun BranchOptionsBlock(
  * 拼出一条 AI 消息的 token 统计文本：正文 / 状态栏 / 剧情总结三路请求分别显示。
  *
  * 历史消息或未发生的请求没有数据，对应行不显示；全部为空时返回空串（气泡下方不占位）。
+ * 服务端未返回、改用本地估算的请求，数值前加「约」。
  *
  * @param message 待展示的 AI 消息。
  */
 private fun tokenUsageText(message: MessageEntity): String = listOfNotNull(
-    formatTokenLine("正文", message.bodyPromptTokens, message.bodyCompletionTokens),
-    formatTokenLine("状态栏", message.statusPromptTokens, message.statusCompletionTokens),
-    formatTokenLine("剧情总结", message.storyPromptTokens, message.storyCompletionTokens),
+    formatTokenLine(
+        "正文",
+        message.bodyPromptTokens,
+        message.bodyCompletionTokens,
+        message.bodyTokensEstimated,
+    ),
+    formatTokenLine(
+        "状态栏",
+        message.statusPromptTokens,
+        message.statusCompletionTokens,
+        message.statusTokensEstimated,
+    ),
+    formatTokenLine(
+        "剧情总结",
+        message.storyPromptTokens,
+        message.storyCompletionTokens,
+        message.storyTokensEstimated,
+    ),
 ).joinToString(separator = "\n")
 
 /**
- * 单行 token 统计：「正文 发送 812 · 生成 356」。
+ * 单行 token 统计：「正文 发送 812 · 生成 356」；本地估算时写作「发送约812 · 生成约356」。
  *
  * @param label 请求类型名称。
- * @param promptTokens 发送 token 估算；null 视为 0。
- * @param completionTokens 生成 token 估算；null 视为 0。
+ * @param promptTokens 发送 token 数；null 视为 0。
+ * @param completionTokens 生成 token 数；null 视为 0。
+ * @param estimated 是否为本地估算值；true 时数值前加「约」。
  * @return 两项都为 null（未记录）时返回 null。
  */
 private fun formatTokenLine(
     label: String,
     promptTokens: Int?,
     completionTokens: Int?,
+    estimated: Boolean?,
 ): String? {
     if (promptTokens == null && completionTokens == null) return null
-    return "$label 发送 ${promptTokens ?: 0} · 生成 ${completionTokens ?: 0}"
+    val mark = if (estimated == true) "约" else ""
+    return "$label 发送$mark${promptTokens ?: 0} · 生成$mark${completionTokens ?: 0}"
 }

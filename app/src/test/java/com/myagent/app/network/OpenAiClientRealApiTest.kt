@@ -26,7 +26,7 @@ class OpenAiClientRealApiTest {
 
         // 用接口类型接收，以便使用 chatStream 的默认参数（实现类 override 不能重复声明默认值）。
         val client: ChatApi = OpenAiClient()
-        val chunks = runBlocking {
+        val items = runBlocking {
             client.chatStream(
                 baseUrl = config.baseUrl,
                 apiKey = config.apiKey,
@@ -36,11 +36,20 @@ class OpenAiClientRealApiTest {
             ).toList()
         }
 
-        assertTrue("应收到至少一个流式分片", chunks.isNotEmpty())
-        val joined = chunks.joinToString("")
+        val deltas = items.filterIsInstance<ChatStreamItem.Delta>()
+        val usage = items.filterIsInstance<ChatStreamItem.Usage>().lastOrNull()?.usage
+        assertTrue("应收到至少一个流式分片", deltas.isNotEmpty())
+        val joined = deltas.joinToString("") { it.text }
         assertFalse("合并后的回复不应为空", joined.isBlank())
-        println("收到 ${chunks.size} 个分片，共 ${joined.length} 字符")
+        println("收到 ${deltas.size} 个分片，共 ${joined.length} 字符")
         println("回复内容：${joined.take(100)}")
+        println("服务端 usage：${usage ?: "未返回（客户端将回退本地估算）"}")
+        if (usage != null) {
+            assertTrue(
+                "服务端 usage 的 prompt/completion token 应大于 0：$usage",
+                usage.promptTokens > 0 && usage.completionTokens > 0,
+            )
+        }
     }
 
     /**
@@ -61,7 +70,7 @@ class OpenAiClientRealApiTest {
         val client: ChatApi = OpenAiClient()
         listOf("none", "low").forEach { effort ->
             try {
-                val chunks = runBlocking {
+                val items = runBlocking {
                     client.chatStream(
                         baseUrl = config.baseUrl,
                         apiKey = config.apiKey,
@@ -71,10 +80,13 @@ class OpenAiClientRealApiTest {
                         reasoningEffort = effort,
                     ).toList()
                 }
-                assertTrue("reasoning_effort=$effort 应收到至少一个流式分片", chunks.isNotEmpty())
-                val joined = chunks.joinToString("")
+                val deltas = items.filterIsInstance<ChatStreamItem.Delta>()
+                assertTrue("reasoning_effort=$effort 应收到至少一个流式分片", deltas.isNotEmpty())
+                val joined = deltas.joinToString("") { it.text }
                 assertFalse("reasoning_effort=$effort 的回复不应为空", joined.isBlank())
-                println("reasoning_effort=$effort 验证通过，收到 ${chunks.size} 个分片：${joined.take(60)}")
+                val usage = items.filterIsInstance<ChatStreamItem.Usage>().lastOrNull()?.usage
+                println("reasoning_effort=$effort 验证通过，收到 ${deltas.size} 个分片：${joined.take(60)}")
+                println("reasoning_effort=$effort 服务端 usage：${usage ?: "未返回"}")
             } catch (e: ApiException) {
                 println("SKIP reasoning_effort=$effort：官方 API 返回 ${e.message}（可能是模型权限问题）")
             }
