@@ -77,8 +77,8 @@ private const val STREAMING_ITEM_KEY = "streaming"
  * 删除该消息及其之后的全部消息。
  *
  * AI 气泡底部提供「消耗」按钮（有 token 数据时）与「世界书」按钮（仅最新一条 AI 回复）：
- * 点击「消耗」在气泡下方展开本轮 token 详情（同时只展开一条）；点击「世界书」弹窗展示
- * 本轮实际发送给 AI 的世界书标题（未命中时提示）。
+ * 点击「消耗」在气泡下方展开本轮 token 详情（同时只展开一条）；点击「世界书」同样在
+ * 气泡下方展开/收起本轮实际发送给 AI 的世界书标题列表（未命中时提示）。
  *
  * @param onBack 返回上一页。
  * @param onOpenSessionSettings 打开当前会话的设置页。
@@ -114,8 +114,8 @@ fun ChatScreen(
     /** 当前展开 token 详情的消息 id（同时只展开一条）；null=全部收起。 */
     var expandedUsageId by remember { mutableStateOf<Long?>(null) }
 
-    /** 世界书弹窗内容：null=关闭；非 null 为本轮标题列表（空列表=未命中）。 */
-    var worldbookDialogTitles by remember { mutableStateOf<List<String>?>(null) }
+    /** 当前展开世界书详情的消息 id（只有最新一条 AI 有按钮）；null=收起。 */
+    var expandedWorldbookId by remember { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(error) {
         val message = error ?: return@LaunchedEffect
@@ -205,8 +205,11 @@ fun ChatScreen(
                             message.worldbookTitles.isNotBlank() &&
                             !page.hasNewer &&
                             message.id == latestAssistantId,
+                        worldbookText = if (isAssistant) worldbookText(message) else "",
+                        worldbookExpanded = expandedWorldbookId == message.id,
                         onWorldbookClick = {
-                            worldbookDialogTitles = WorldbookTitles.decode(message.worldbookTitles)
+                            // 与「消耗」一致：点已展开的收起，再次点击切换。
+                            expandedWorldbookId = if (expandedWorldbookId == message.id) null else message.id
                         },
                         isUser = message.role == ROLE_USER,
                         // 「重新生成」只出现在整段会话的最后一条 AI 回复（即最新页的末条）。
@@ -270,30 +273,6 @@ fun ChatScreen(
             },
         )
     }
-
-    val dialogWorldbookTitles = worldbookDialogTitles
-    if (dialogWorldbookTitles != null) {
-        AlertDialog(
-            onDismissRequest = { worldbookDialogTitles = null },
-            title = { Text(text = "本轮世界书") },
-            text = {
-                if (dialogWorldbookTitles.isEmpty()) {
-                    Text(text = "本轮未命中世界书")
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        dialogWorldbookTitles.forEach { title ->
-                            Text(text = "· $title")
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { worldbookDialogTitles = null }) {
-                    Text(text = "关闭")
-                }
-            },
-        )
-    }
 }
 
 /**
@@ -302,7 +281,7 @@ fun ChatScreen(
  * 显示剧情总结块与（可选）四个剧情分支按钮。
  *
  * AI 气泡底部按需提供「消耗」与「世界书」按钮：点「消耗」在气泡下方展开/收起本轮 token
- * 详情（由调用方保证同时只展开一条）；点「世界书」由调用方弹窗展示本轮世界书标题。
+ * 详情（由调用方保证同时只展开一条）；点「世界书」同样在气泡下方展开/收起本轮世界书标题。
  *
  * @param content 气泡正文。
  * @param summary 剧情总结（剧情增强）；空白不显示。
@@ -313,7 +292,9 @@ fun ChatScreen(
  * @param usageExpanded 是否已展开 token 详情。
  * @param onUsageClick 点击「消耗」按钮的回调（切换展开/收起）。
  * @param showWorldbookButton 是否显示「世界书」按钮（仅最新一条 AI 回复）。
- * @param onWorldbookClick 点击「世界书」按钮的回调（由调用方弹窗展示标题）。
+ * @param worldbookText 世界书详情文本（本轮标题列表或「本轮未命中世界书」）；空白时不显示。
+ * @param worldbookExpanded 是否已展开世界书详情。
+ * @param onWorldbookClick 点击「世界书」按钮的回调（切换展开/收起）。
  * @param isUser 是否为用户消息（决定对齐方式与配色）。
  * @param showRegenerate 是否显示「重新生成」按钮。
  * @param onLongClick 长按气泡的回调（复制内容）。
@@ -338,6 +319,8 @@ private fun MessageBubble(
     usageExpanded: Boolean = false,
     onUsageClick: () -> Unit = {},
     showWorldbookButton: Boolean = false,
+    worldbookText: String = "",
+    worldbookExpanded: Boolean = false,
     onWorldbookClick: () -> Unit = {},
     onBranchClick: (String) -> Unit = {},
 ) {
@@ -419,6 +402,14 @@ private fun MessageBubble(
         if (usageExpanded && tokenUsageText.isNotBlank()) {
             Text(
                 text = tokenUsageText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, top = 2.dp),
+            )
+        }
+        if (worldbookExpanded && worldbookText.isNotBlank()) {
+            Text(
+                text = worldbookText,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 4.dp, top = 2.dp),
@@ -600,6 +591,20 @@ private fun BranchOptionsBlock(
             }
         }
     }
+}
+
+/**
+ * 拼出一条 AI 消息的「世界书」详情文本：本轮标题快照逐条列出；未命中时提示。
+ *
+ * 历史消息没有记录（空串）时返回空串（调用方同时不显示「世界书」按钮）。
+ *
+ * @param message 待展示的 AI 消息。
+ */
+private fun worldbookText(message: MessageEntity): String {
+    if (message.worldbookTitles.isBlank()) return ""
+    val titles = WorldbookTitles.decode(message.worldbookTitles)
+    if (titles.isEmpty()) return "本轮未命中世界书"
+    return "本轮世界书\n" + titles.joinToString(separator = "\n") { "· $it" }
 }
 
 /**
