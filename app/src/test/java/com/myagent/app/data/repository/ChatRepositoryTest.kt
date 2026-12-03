@@ -10,6 +10,7 @@ import com.myagent.app.data.db.entity.ModelPresetEntity
 import com.myagent.app.data.db.entity.WorldBookEntryEntity
 import com.myagent.app.data.prefs.SettingsDataStore
 import com.myagent.app.domain.StatusBarInstructions
+import com.myagent.app.domain.TokenEstimator
 import com.myagent.app.domain.statusbar.StatusField
 import com.myagent.app.domain.statusbar.StatusTemplate
 import com.myagent.app.domain.statusbar.StatusTemplateSection
@@ -199,6 +200,147 @@ class ChatRepositoryTest {
         assertEquals("user", stored[0].role)
         assertEquals("assistant", stored[1].role)
         assertEquals("部分内容", stored[1].content)
+    }
+
+    // ---------------------------------------------------------------------
+    // token 估算落库（正文 / 状态栏 / 剧情总结）
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun sendMessage_recordsBodyTokenEstimatesOnAssistantMessage() = runBlocking {
+        seedConversation(systemPrompt = "会话人设")
+        seedPreset()
+        val api = FakeChatApi().apply { enqueue(chunks = listOf("你", "好")) }
+
+        repository(
+            api = api,
+            settings = SettingsDataStore.AppSettings(globalPrompt = "全局人设"),
+        ).sendMessage(CONVERSATION_ID, "你好呀").toList()
+
+        val request = api.requests.single()
+        val expectedPrompt = request.messages.sumOf { TokenEstimator.estimate(it.content) }
+        val stored = messageDao.all(CONVERSATION_ID).last()
+
+        assertEquals("assistant", stored.role)
+        assertEquals(expectedPrompt, stored.bodyPromptTokens)
+        assertEquals(TokenEstimator.estimate("你好"), stored.bodyCompletionTokens)
+        assertNull("未开启状态栏优化时不应记录状态栏 token", stored.statusPromptTokens)
+        assertNull(stored.statusCompletionTokens)
+        assertNull("未开启剧情增强时不应记录剧情总结 token", stored.storyPromptTokens)
+        assertNull(stored.storyCompletionTokens)
+    }
+
+    @Test
+    fun sendMessage_partialFailure_stillRecordsBodyTokenEstimates() = runBlocking {
+        seedConversation()
+        seedPreset()
+        val api = FakeChatApi().apply {
+            enqueue(
+                chunks = listOf("部分", "内容"),
+                failure = ApiException(Kind.SERVER, "服务端错误"),
+            )
+        }
+
+        assertThrowsBlocking(ApiException::class.java) {
+            repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+        }
+
+        val stored = messageDao.all(CONVERSATION_ID).last()
+        assertNotNull("部分内容已落库，应记录发送 token", stored.bodyPromptTokens)
+        assertEquals(TokenEstimator.estimate("部分内容"), stored.bodyCompletionTokens)
+    }
+
+    @Test
+    fun sendMessage_statusOptimization_recordsBodyAndStatusTokenEstimates() = runBlocking {
+        seedConversation(statusBarOptimization = true)
+        seedPreset()
+        val statusText = "<StatusBlock><details><summary>s</summary>```天空：晴朗```</details></StatusBlock>"
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("你", "好"))
+            enqueue(
+                chunks = listOf(
+                    "<StatusBlock>",
+                    "<details><summary>s</summary>```",
+                    "天空：晴朗```</details>",
+                    "</StatusBlock>",
+                ),
+            )
+        }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+
+        val bodyRequest = api.requests[0]
+        val statusRequest = api.requests[1]
+        val stored = messageDao.all(CONVERSATION_ID).last()
+
+        assertEquals(
+            bodyRequest.messages.sumOf { TokenEstimator.estimate(it.content) },
+            stored.bodyPromptTokens,
+        )
+        assertEquals(TokenEstimator.estimate("你好"), stored.bodyCompletionTokens)
+        assertEquals(
+            statusRequest.messages.sumOf { TokenEstimator.estimate(it.content) },
+            stored.statusPromptTokens,
+        )
+        assertEquals(TokenEstimator.estimate(statusText), stored.statusCompletionTokens)
+        assertNull(stored.storyPromptTokens)
+    }
+
+    @Test
+    fun sendMessage_statusRequestFailure_stillRecordsStatusTokenEstimates() = runBlocking {
+        seedConversation(statusBarOptimization = true)
+        seedPreset()
+        val partialStatus = "<StatusBlock><details><summary>s</summary>"
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("正文"))
+            enqueue(chunks = listOf(partialStatus), failure = ApiException(Kind.SERVER, "挂了"))
+        }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+
+        val stored = messageDao.all(CONVERSATION_ID).last()
+        assertEquals("正文", stored.content)
+        assertNotNull("状态栏请求已发送，应记录发送 token", stored.statusPromptTokens)
+        assertEquals(TokenEstimator.estimate(partialStatus), stored.statusCompletionTokens)
+    }
+
+    @Test
+    fun sendMessage_storyEnhancement_recordsStoryTokenEstimates() = runBlocking {
+        seedConversation(storyEnhancement = true, storyBranches = true)
+        seedPreset()
+        val reply = "总结：测试总结\n选项1：甲\n选项2：乙\n选项3：丙\n选项4：丁"
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("回复正文"))
+            enqueueComplete(reply)
+        }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+
+        val completeRequest = api.completeRequests.single()
+        val stored = messageDao.all(CONVERSATION_ID).last()
+
+        assertEquals(
+            completeRequest.messages.sumOf { TokenEstimator.estimate(it.content) },
+            stored.storyPromptTokens,
+        )
+        assertEquals(TokenEstimator.estimate(reply), stored.storyCompletionTokens)
+    }
+
+    @Test
+    fun sendMessage_storySummaryParseFailure_stillRecordsStoryTokenEstimates() = runBlocking {
+        seedConversation(storyEnhancement = true)
+        seedPreset()
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("正文"))
+            enqueueComplete("") // 空回复 → 解析失败，但请求已发生。
+        }
+
+        val events = repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+
+        assertTrue(events.filterIsInstance<ChatStreamEvent.SummaryFailed>().isNotEmpty())
+        val stored = messageDao.all(CONVERSATION_ID).last()
+        assertNotNull("总结请求已发送，应记录发送 token", stored.storyPromptTokens)
+        assertEquals(0, stored.storyCompletionTokens)
     }
 
     @Test
@@ -1200,6 +1342,16 @@ private class FakeMessageDao : MessageDao {
         val index = items.indexOfFirst { it.id == id }
         if (index >= 0) {
             items[index] = items[index].copy(summary = summary, branches = branches)
+        }
+    }
+
+    override suspend fun updateStoryUsage(id: Long, promptTokens: Int?, completionTokens: Int?) {
+        val index = items.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            items[index] = items[index].copy(
+                storyPromptTokens = promptTokens,
+                storyCompletionTokens = completionTokens,
+            )
         }
     }
 }

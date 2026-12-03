@@ -9,6 +9,7 @@ import com.myagent.app.data.repository.ChatRepository
 import com.myagent.app.data.repository.ChatStreamEvent
 import com.myagent.app.data.repository.ConversationRepository
 import com.myagent.app.data.repository.MessageRepository
+import com.myagent.app.domain.chat.MessagePager
 import com.myagent.app.network.ApiException
 import com.myagent.app.ui.AppGraph
 import com.myagent.app.ui.navigation.Routes
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -31,6 +33,9 @@ import kotlinx.coroutines.launch
  * 开启「状态栏优化」的会话在两阶段流式期间共享同一个 [streaming] 状态（期间输入区
  * 显示"停止"、不可发送）：正文增量写入 [streamingText]，状态栏增量写入 [statusStreamText]，
  * 由界面按渐进规则渲染状态栏面板。
+ *
+ * 消息按「轮」分页展示（[MessagePager]，每页 [MessagePager.ROUNDS_PER_PAGE] 轮）：
+ * [page] 给出当前页；翻到旧页后若来了新消息，自动跳回最新页（见 init 与 [send]）。
  *
  * @param savedStateHandle 导航传入的状态句柄，必须包含会话 id。
  * @param chatRepository 聊天编排仓库。
@@ -52,6 +57,25 @@ class ChatViewModel(
     val messages: StateFlow<List<MessageEntity>> =
         messageRepository.observeByConversation(conversationId)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** 当前页相对最新页的偏移：0=最新页，1=往前一页，依此类推。 */
+    private val pageOffset = MutableStateFlow(0)
+
+    /** 当前页（每页 10 轮）及其页码信息。 */
+    val page: StateFlow<MessagePager.Page<MessageEntity>> =
+        combine(messages, pageOffset) { list, offset ->
+            MessagePager.page(list, isUser = { it.role == ROLE_USER }, offsetFromLatest = offset)
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            MessagePager.Page(
+                messages = emptyList(),
+                pageNumber = 1,
+                totalPages = 1,
+                hasOlder = false,
+                hasNewer = false,
+            ),
+        )
 
     /** 当前会话信息；尚未加载完成时为 null。 */
     val conversation: StateFlow<ConversationEntity?> =
@@ -79,23 +103,53 @@ class ChatViewModel(
     /** 当前流式请求任务，用于「停止」时取消。 */
     private var streamJob: Job? = null
 
+    init {
+        // 新消息到达（发送/回复落库）时自动跳回最新页，避免停留在旧页错过新内容。
+        viewModelScope.launch {
+            var previousCount = -1
+            messages.collect { list ->
+                if (previousCount >= 0 && list.size > previousCount) {
+                    pageOffset.value = 0
+                }
+                previousCount = list.size
+            }
+        }
+    }
+
     /** 发送输入框内容；正在流式输出或输入内容为空白时忽略。 */
     fun send() {
         if (streaming.value) return
         val text = inputText.value.trim()
         if (text.isEmpty()) return
         inputText.value = ""
+        pageOffset.value = 0
         launchRequest { chatRepository.sendMessage(conversationId, text) }
     }
 
     /** 重新生成最后一条 AI 回复；正在流式输出时忽略。 */
     fun regenerate() {
         if (streaming.value) return
+        pageOffset.value = 0
         launchRequest { chatRepository.regenerate(conversationId) }
     }
 
     /** 重试：重新生成即重试（失败时最后一条是用户消息，重新生成会再次请求）。 */
     fun retry() = regenerate()
+
+    /** 向前翻一页（查看更早的对话）；已在最早一页时忽略。 */
+    fun goOlderPage() {
+        val current = page.value
+        if (!current.hasOlder) return
+        // 用页码反推偏移，避免删除消息导致保存的偏移越界后翻页迟钝。
+        pageOffset.value = current.totalPages - current.pageNumber + 1
+    }
+
+    /** 向后翻一页（回到更新的对话）；已在最新一页时忽略。 */
+    fun goNewerPage() {
+        val current = page.value
+        if (!current.hasNewer) return
+        pageOffset.value = (current.totalPages - current.pageNumber - 1).coerceAtLeast(0)
+    }
 
     /** 停止当前生成；已生成的部分内容由聊天仓库负责落库（含部分状态栏）。 */
     fun stop() {
@@ -179,5 +233,10 @@ class ChatViewModel(
         is ApiException -> ApiException.userMessage(e.kind)
         is IllegalStateException -> e.message ?: "操作失败"
         else -> "发生未知错误"
+    }
+
+    private companion object {
+        /** 用户消息的 role 取值（分页按用户消息切分轮次）。 */
+        const val ROLE_USER = "user"
     }
 }

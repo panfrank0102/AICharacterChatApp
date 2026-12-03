@@ -55,6 +55,7 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.myagent.app.data.db.entity.MessageEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -66,6 +67,9 @@ private const val ROLE_ASSISTANT = "assistant"
 
 /** 流式气泡在 LazyColumn 中的固定 key。 */
 private const val STREAMING_ITEM_KEY = "streaming"
+
+/** 流式气泡中 token 统计的占位文案（流式结束、消息落库后显示真实估算）。 */
+private const val STREAMING_TOKEN_TEXT = "消耗统计中…"
 
 /**
  * 聊天页：展示当前会话的消息列表，支持流式输出、停止生成、重新生成、复制与删除。
@@ -91,7 +95,7 @@ fun ChatScreen(
         },
     )
 
-    val messages by vm.messages.collectAsState()
+    val page by vm.page.collectAsState()
     val conversation by vm.conversation.collectAsState()
     val inputText by vm.inputText.collectAsState()
     val streaming by vm.streaming.collectAsState()
@@ -158,11 +162,13 @@ fun ChatScreen(
                 reverseLayout = true,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                if (streaming) {
+                // 流式气泡只在最新页展示；翻到旧页时隐藏，用户回到最新页即可继续查看。
+                if (streaming && !page.hasNewer) {
                     item(key = STREAMING_ITEM_KEY) {
                         MessageBubble(
                             content = streamingText + "▌",
                             streamingStatusText = statusStreamText,
+                            tokenUsageText = STREAMING_TOKEN_TEXT,
                             isUser = false,
                             showRegenerate = false,
                             onLongClick = {},
@@ -171,16 +177,17 @@ fun ChatScreen(
                         )
                     }
                 }
-                items(messages.asReversed(), key = { it.id }) { message ->
-                    val isLastMessage = message.id == messages.lastOrNull()?.id
+                items(page.messages.asReversed(), key = { it.id }) { message ->
+                    val isLastMessage = message.id == page.messages.lastOrNull()?.id
+                    val isAssistant = message.role == ROLE_ASSISTANT
                     MessageBubble(
                         content = message.content,
                         summary = message.summary,
                         branches = message.branches,
+                        tokenUsageText = if (isAssistant) tokenUsageText(message) else "",
                         isUser = message.role == ROLE_USER,
-                        showRegenerate = !streaming &&
-                            message.role == ROLE_ASSISTANT &&
-                            isLastMessage,
+                        // 「重新生成」只出现在整段会话的最后一条 AI 回复（即最新页的末条）。
+                        showRegenerate = !streaming && isAssistant && !page.hasNewer && isLastMessage,
                         onLongClick = {
                             copyToClipboard(
                                 clipboardManager = clipboardManager,
@@ -194,6 +201,17 @@ fun ChatScreen(
                         onBranchClick = { branch -> vm.inputText.value = branch },
                     )
                 }
+            }
+
+            if (page.totalPages > 1) {
+                PagerBar(
+                    pageNumber = page.pageNumber,
+                    totalPages = page.totalPages,
+                    hasOlder = page.hasOlder,
+                    hasNewer = page.hasNewer,
+                    onOlder = vm::goOlderPage,
+                    onNewer = vm::goNewerPage,
+                )
             }
 
             ChatInputBar(
@@ -234,12 +252,13 @@ fun ChatScreen(
 /**
  * 单条消息气泡：用户消息靠右、AI 消息靠左，长按复制，下方提供删除按钮；
  * 最后一条 AI 回复额外显示「重新生成」。剧情增强会话的 AI 气泡还会在正文下方
- * 显示剧情总结块与（可选）四个剧情分支按钮。
+ * 显示剧情总结块与（可选）四个剧情分支按钮。AI 气泡下方另显示本轮 token 消耗估算。
  *
  * @param content 气泡正文。
  * @param summary 剧情总结（剧情增强）；空白不显示。
  * @param branches 剧情分支选项（按换行分隔）；空白不显示。
  * @param streamingStatusText 状态栏优化·流式阶段的状态栏原文（非空时渐进渲染面板）。
+ * @param tokenUsageText token 统计文本（可多行，如「正文 发送 800 · 生成 400」）；空白不显示。
  * @param isUser 是否为用户消息（决定对齐方式与配色）。
  * @param showRegenerate 是否显示「重新生成」按钮。
  * @param onLongClick 长按气泡的回调（复制内容）。
@@ -259,6 +278,7 @@ private fun MessageBubble(
     streamingStatusText: String = "",
     summary: String = "",
     branches: String = "",
+    tokenUsageText: String = "",
     onBranchClick: (String) -> Unit = {},
 ) {
     val bubbleColor = if (isUser) {
@@ -314,6 +334,14 @@ private fun MessageBubble(
                 }
             }
         }
+        if (tokenUsageText.isNotBlank()) {
+            Text(
+                text = tokenUsageText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp, start = 4.dp),
+            )
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             onDelete?.let { deleteAction ->
                 TextButton(onClick = deleteAction) {
@@ -368,6 +396,47 @@ private fun ChatInputBar(
             enabled = streaming || inputText.isNotBlank(),
         ) {
             Text(text = if (streaming) "停止" else "发送")
+        }
+    }
+}
+
+/**
+ * 分页工具条：位于输入框上方，用于在「每页 10 轮」的对话页之间前后翻页。
+ *
+ * @param pageNumber 当前页码（1 起）。
+ * @param totalPages 总页数。
+ * @param hasOlder 是否存在更早的页（「上一页」可用）。
+ * @param hasNewer 是否存在更新的页（「下一页」可用）。
+ * @param onOlder 翻到更早一页的回调。
+ * @param onNewer 翻到更新一页的回调。
+ */
+@Composable
+private fun PagerBar(
+    pageNumber: Int,
+    totalPages: Int,
+    hasOlder: Boolean,
+    hasNewer: Boolean,
+    onOlder: () -> Unit,
+    onNewer: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        TextButton(onClick = onOlder, enabled = hasOlder) {
+            Text(text = "上一页", style = MaterialTheme.typography.labelMedium)
+        }
+        Text(
+            text = "第 $pageNumber / $totalPages 页",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp),
+        )
+        TextButton(onClick = onNewer, enabled = hasNewer) {
+            Text(text = "下一页", style = MaterialTheme.typography.labelMedium)
         }
     }
 }
@@ -461,4 +530,34 @@ private fun BranchOptionsBlock(
             }
         }
     }
+}
+
+/**
+ * 拼出一条 AI 消息的 token 统计文本：正文 / 状态栏 / 剧情总结三路请求分别显示。
+ *
+ * 历史消息或未发生的请求没有数据，对应行不显示；全部为空时返回空串（气泡下方不占位）。
+ *
+ * @param message 待展示的 AI 消息。
+ */
+private fun tokenUsageText(message: MessageEntity): String = listOfNotNull(
+    formatTokenLine("正文", message.bodyPromptTokens, message.bodyCompletionTokens),
+    formatTokenLine("状态栏", message.statusPromptTokens, message.statusCompletionTokens),
+    formatTokenLine("剧情总结", message.storyPromptTokens, message.storyCompletionTokens),
+).joinToString(separator = "\n")
+
+/**
+ * 单行 token 统计：「正文 发送 812 · 生成 356」。
+ *
+ * @param label 请求类型名称。
+ * @param promptTokens 发送 token 估算；null 视为 0。
+ * @param completionTokens 生成 token 估算；null 视为 0。
+ * @return 两项都为 null（未记录）时返回 null。
+ */
+private fun formatTokenLine(
+    label: String,
+    promptTokens: Int?,
+    completionTokens: Int?,
+): String? {
+    if (promptTokens == null && completionTokens == null) return null
+    return "$label 发送 ${promptTokens ?: 0} · 生成 ${completionTokens ?: 0}"
 }

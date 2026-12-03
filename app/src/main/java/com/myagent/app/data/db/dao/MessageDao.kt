@@ -34,4 +34,11 @@ interface MessageDao {
     /** 更新一条消息的剧情总结与分支选项（剧情增强功能）。 */
     @Query("UPDATE message SET summary = :summary, branches = :branches WHERE id = :id")
     suspend fun updateSummary(id: Long, summary: String, branches: String)
+
+    /** 写回一条消息的剧情总结请求 token 本地估算（剧情增强功能）。 */
+    @Query(
+        "UPDATE message SET story_prompt_tokens = :promptTokens, " +
+            "story_completion_tokens = :completionTokens WHERE id = :id"
+    )
+    suspend fun updateStoryUsage(id: Long, promptTokens: Int?, completionTokens: Int?)
 }

@@ -326,5 +326,15 @@ class CharacterCardImporterTest {
                 items[index] = items[index].copy(summary = summary, branches = branches)
             }
         }
+
+        override suspend fun updateStoryUsage(id: Long, promptTokens: Int?, completionTokens: Int?) {
+            val index = items.indexOfFirst { it.id == id }
+            if (index >= 0) {
+                items[index] = items[index].copy(
+                    storyPromptTokens = promptTokens,
+                    storyCompletionTokens = completionTokens,
+                )
+            }
+        }
     }
 }

@@ -9,6 +9,7 @@ import com.myagent.app.data.db.entity.MessageEntity
 import com.myagent.app.data.db.entity.ModelPresetEntity
 import com.myagent.app.domain.PromptAssembler
 import com.myagent.app.domain.StatusBarInstructions
+import com.myagent.app.domain.TokenEstimator
 import com.myagent.app.domain.WorldbookMatcher
 import com.myagent.app.domain.statusbar.StatusBlockParser
 import com.myagent.app.domain.statusbar.StatusTemplate
@@ -16,6 +17,7 @@ import com.myagent.app.domain.story.StoryMessage
 import com.myagent.app.domain.story.StoryRecapBuilder
 import com.myagent.app.domain.story.StorySummaryInstructions
 import com.myagent.app.domain.story.StorySummaryParser
+import com.myagent.app.domain.usage.TokenUsage
 import com.myagent.app.network.ApiException
 import com.myagent.app.network.ChatApi
 import com.myagent.app.network.dto.ChatMessage
@@ -44,6 +46,9 @@ import kotlinx.coroutines.withContext
  *   「自定义状态栏」时按其分区与字段自动生成），沿用会话预设参数（可强制关闭思考模式，见 [StatusBarInstructions]）；
  * - 状态栏生成失败时只保留正文，并通过事件提示界面；
  * - 状态栏生成中被停止时，保留已收到的部分状态栏（自动补齐闭合标签）与正文一起落库。
+ *
+ * 三路请求（正文 / 状态栏 / 剧情总结）各自的 token 消耗用 [TokenEstimator] 本地估算，
+ * 并随 AI 消息落库（发送与生成分别记录），供聊天页在气泡下方展示。
  *
  * @param conversationDao 会话 DAO
  * @param messageDao 消息 DAO
@@ -214,6 +219,7 @@ class ChatRepository(
 
         if (!conversation.statusBarOptimization) {
             // 普通路径：行为与历史版本一致，仅事件包装不同。
+            val bodyPromptTokens = estimatePromptTokens(finalMessages)
             val full = StringBuilder()
             try {
                 api.chatStream(
@@ -228,13 +234,25 @@ class ChatRepository(
                     emit(ChatStreamEvent.BodyDelta(delta))
                 }
             } catch (e: CancellationException) {
-                persistPartial(conversationId, full.toString())
+                persistPartial(
+                    conversationId,
+                    full.toString(),
+                    usageOf(bodyPromptTokens, full.toString()),
+                )
                 throw e
             } catch (e: Exception) {
-                persistPartial(conversationId, full.toString())
+                persistPartial(
+                    conversationId,
+                    full.toString(),
+                    usageOf(bodyPromptTokens, full.toString()),
+                )
                 throw e
             }
-            val messageId = saveAssistant(conversationId, full.toString())
+            val messageId = saveAssistant(
+                conversationId = conversationId,
+                content = full.toString(),
+                bodyUsage = usageOf(bodyPromptTokens, full.toString()),
+            )
             generateStorySummary(
                 conversationId = conversationId,
                 messageId = messageId,
@@ -259,6 +277,7 @@ class ChatRepository(
             .replace("{{user}}", userName)
         val bodyMessages = finalMessages + ChatMessage(role = ROLE_SYSTEM, content = bodyInstruction)
 
+        val bodyPromptTokens = estimatePromptTokens(bodyMessages)
         val rawBody = StringBuilder()
         var visibleBody = ""
         try {
@@ -278,12 +297,22 @@ class ChatRepository(
                 }
             }
         } catch (e: CancellationException) {
-            persistPartial(conversationId, visibleBody)
+            persistPartial(
+                conversationId,
+                visibleBody,
+                usageOf(bodyPromptTokens, rawBody.toString()),
+            )
             throw e
         } catch (e: Exception) {
-            persistPartial(conversationId, visibleBody)
+            persistPartial(
+                conversationId,
+                visibleBody,
+                usageOf(bodyPromptTokens, rawBody.toString()),
+            )
             throw e
         }
+
+        val bodyUsage = usageOf(bodyPromptTokens, rawBody.toString())
 
         if (visibleBody.isBlank()) {
             emit(ChatStreamEvent.StatusFailed("正文为空，已跳过状态栏生成"))
@@ -300,10 +329,12 @@ class ChatRepository(
             statusEffortSource,
             conversation.statusForceNoThinking,
         )
+        val statusPromptTokens = estimatePromptTokens(statusMessages)
 
         val rawStatus = StringBuilder()
         var statusFailure: String? = null
         var savedContent = visibleBody
+        var statusUsage: TokenUsage? = null
         try {
             api.chatStream(
                 statusRequestPreset.baseUrl,
@@ -316,6 +347,7 @@ class ChatRepository(
                 rawStatus.append(delta)
                 emit(ChatStreamEvent.StatusDelta(delta))
             }
+            statusUsage = usageOf(statusPromptTokens, rawStatus.toString())
             val block = StatusBlockParser.extractStatusBlock(rawStatus.toString())
             if (block == null) {
                 statusFailure = "状态栏更新失败：未能识别状态栏内容"
@@ -327,17 +359,25 @@ class ChatRepository(
             val partial = StatusBlockParser.buildPartialStatusBlock(rawStatus.toString())
             withContext(NonCancellable) {
                 saveAssistant(
-                    conversationId,
-                    visibleBody + if (partial == null) "" else "\n\n" + partial,
+                    conversationId = conversationId,
+                    content = visibleBody + if (partial == null) "" else "\n\n" + partial,
+                    bodyUsage = bodyUsage,
+                    statusUsage = usageOf(statusPromptTokens, rawStatus.toString()),
                 )
             }
             throw e
         } catch (e: Exception) {
-            // 状态栏请求失败：只保留正文，丢弃已收到的部分状态栏。
+            // 状态栏请求失败：只保留正文，丢弃已收到的部分状态栏（已发生的 token 消耗仍记录）。
             statusFailure = toUserMessage(e)
+            statusUsage = usageOf(statusPromptTokens, rawStatus.toString())
         }
 
-        val messageId = saveAssistant(conversationId, savedContent)
+        val messageId = saveAssistant(
+            conversationId = conversationId,
+            content = savedContent,
+            bodyUsage = bodyUsage,
+            statusUsage = statusUsage,
+        )
         statusFailure?.let { emit(ChatStreamEvent.StatusFailed(it)) }
         generateStorySummary(
             conversationId = conversationId,
@@ -352,21 +392,34 @@ class ChatRepository(
     }
 
     /** 把已生成的部分正文落库为一条 AI 消息（空白则跳过；可在已取消的协程中调用）。 */
-    private suspend fun persistPartial(conversationId: Long, content: String) {
+    private suspend fun persistPartial(
+        conversationId: Long,
+        content: String,
+        bodyUsage: TokenUsage? = null,
+    ) {
         if (content.isBlank()) return
         withContext(NonCancellable) {
-            saveAssistant(conversationId, content)
+            saveAssistant(conversationId, content, bodyUsage)
         }
     }
 
     /** 保存一条 AI 回复并刷新会话更新时间；返回新消息 id（内容空白时返回 0）。 */
-    private suspend fun saveAssistant(conversationId: Long, content: String): Long {
+    private suspend fun saveAssistant(
+        conversationId: Long,
+        content: String,
+        bodyUsage: TokenUsage? = null,
+        statusUsage: TokenUsage? = null,
+    ): Long {
         if (content.isBlank()) return 0L
         val id = messageDao.insert(
             MessageEntity(
                 conversationId = conversationId,
                 role = ROLE_ASSISTANT,
                 content = content,
+                bodyPromptTokens = bodyUsage?.promptTokens,
+                bodyCompletionTokens = bodyUsage?.completionTokens,
+                statusPromptTokens = statusUsage?.promptTokens,
+                statusCompletionTokens = statusUsage?.completionTokens,
                 createdAt = now(),
             ),
         )
@@ -374,6 +427,19 @@ class ChatRepository(
         conversationDao.update(latest.copy(updatedAt = now()))
         return id
     }
+
+    /** 本地估算一次请求的 prompt token：各条消息正文分别估算后求和。 */
+    private fun estimatePromptTokens(messages: List<ChatMessage>): Int =
+        messages.sumOf { TokenEstimator.estimate(it.content) }
+
+    /**
+     * 估算一次请求的 token 消耗。
+     *
+     * @param promptTokens 发送前按实际请求消息估算的 prompt token。
+     * @param generated 模型本次返回的文本（可为部分内容）。
+     */
+    private fun usageOf(promptTokens: Int, generated: String): TokenUsage =
+        TokenUsage(promptTokens, TokenEstimator.estimate(generated))
 
     /** 辅助请求（状态栏/剧情总结）解析出的预设与明文 Key。 */
     private class ResolvedPreset(val preset: ModelPresetEntity, val apiKey: String)
@@ -433,7 +499,14 @@ class ChatRepository(
         }
         return try {
             val reply = api.complete(preset.baseUrl, apiKey, preset.model, summaryMessages, temperature, effort)
+            val storyUsage = usageOf(estimatePromptTokens(summaryMessages), reply)
             val result = StorySummaryParser.parse(reply, conversation.storyBranches)
+            // 解析失败时总结不入库，但请求已发生，token 估算仍记录下来供界面展示。
+            messageDao.updateStoryUsage(
+                messageId,
+                storyUsage.promptTokens,
+                storyUsage.completionTokens,
+            )
             if (result == null) {
                 "剧情总结生成失败"
             } else {

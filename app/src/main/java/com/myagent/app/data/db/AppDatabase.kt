@@ -22,8 +22,9 @@ import com.myagent.app.data.db.entity.WorldBookEntryEntity
  * 已提供 1→2（模型预设新增思考强度字段）、2→3（会话新增用户称呼字段）、
  * 3→4（会话新增后置提示词字段）、4→5（会话新增状态栏优化字段）、
  * 5→6（消息新增剧情总结/分支字段、会话新增剧情增强字段）、
- * 6→7（会话新增状态栏/剧情总结独立模型预设字段）
- * 与 7→8（会话新增自定义状态栏定义与正文剔除标签字段）的显式迁移；
+ * 6→7（会话新增状态栏/剧情总结独立模型预设字段）、
+ * 7→8（会话新增自定义状态栏定义与正文剔除标签字段）
+ * 与 8→9（消息新增正文/状态栏/剧情总结三路请求的 token 估算字段）的显式迁移；
  * 其余版本变化仍采用重建表策略（[RoomDatabase.Builder.fallbackToDestructiveMigration]）。
  */
 @Database(
@@ -33,7 +34,7 @@ import com.myagent.app.data.db.entity.WorldBookEntryEntity
         MessageEntity::class,
         WorldBookEntryEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -108,6 +109,18 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** 8 → 9：消息新增正文/状态栏/剧情总结三路请求的 token 估算字段（可空，历史消息保持 null）。 */
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE message ADD COLUMN body_prompt_tokens INTEGER")
+                db.execSQL("ALTER TABLE message ADD COLUMN body_completion_tokens INTEGER")
+                db.execSQL("ALTER TABLE message ADD COLUMN status_prompt_tokens INTEGER")
+                db.execSQL("ALTER TABLE message ADD COLUMN status_completion_tokens INTEGER")
+                db.execSQL("ALTER TABLE message ADD COLUMN story_prompt_tokens INTEGER")
+                db.execSQL("ALTER TABLE message ADD COLUMN story_completion_tokens INTEGER")
+            }
+        }
+
         /** 使用 Application Context 创建（或复用）数据库单例。 */
         fun init(context: Context) {
             synchronized(this) {
@@ -125,6 +138,7 @@ abstract class AppDatabase : RoomDatabase() {
                             MIGRATION_5_6,
                             MIGRATION_6_7,
                             MIGRATION_7_8,
+                            MIGRATION_8_9,
                         )
                         .fallbackToDestructiveMigration(dropAllTables = true)
                         .build()
