@@ -11,6 +11,7 @@ import com.myagent.app.data.db.entity.WorldBookEntryEntity
 import com.myagent.app.data.prefs.SettingsDataStore
 import com.myagent.app.domain.StatusBarInstructions
 import com.myagent.app.domain.TokenEstimator
+import com.myagent.app.domain.chat.WorldbookTitles
 import com.myagent.app.domain.statusbar.StatusField
 import com.myagent.app.domain.statusbar.StatusTemplate
 import com.myagent.app.domain.statusbar.StatusTemplateSection
@@ -430,6 +431,140 @@ class ChatRepositoryTest {
         assertNotNull("总结请求已发送，应记录发送 token", stored.storyPromptTokens)
         assertEquals(0, stored.storyCompletionTokens)
         assertEquals(true, stored.storyTokensEstimated)
+    }
+
+    // ---------------------------------------------------------------------
+    // 世界书快照与状态栏精简请求
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun sendMessage_statusRequest_excludesStoryRecapAndWorldbook() = runBlocking {
+        seedConversation(statusBarOptimization = true, storyEnhancement = true, storyRounds = 1)
+        seedPreset()
+        messageDao.seed(conversationId = CONVERSATION_ID, role = "user", content = "旧问1")
+        messageDao.seed(
+            conversationId = CONVERSATION_ID,
+            role = "assistant",
+            content = "旧答1",
+            summary = "总结1",
+        )
+        messageDao.seed(conversationId = CONVERSATION_ID, role = "user", content = "旧问2")
+        messageDao.seed(
+            conversationId = CONVERSATION_ID,
+            role = "assistant",
+            content = "旧答2",
+            summary = "总结2",
+        )
+        worldBookDao.seed(
+            conversationId = CONVERSATION_ID,
+            title = "龙条目",
+            keywords = "龙",
+            content = "世界书正文XYZ",
+            priority = 10,
+            enabled = true,
+        )
+        val statusText = "<StatusBlock><details><summary>s</summary>```天空：晴朗```</details></StatusBlock>"
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("正文"))
+            enqueue(chunks = listOf(statusText))
+        }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "我打龙").toList()
+
+        val bodyContents = api.requests[0].messages.map { it.content }
+        val statusContents = api.requests[1].messages.map { it.content }
+        assertTrue("正文请求应包含前情提要", bodyContents.contains("总结1"))
+        assertTrue("正文请求应包含世界书正文", bodyContents.contains("世界书正文XYZ"))
+        assertFalse("状态栏请求不应包含前情提要", statusContents.contains("总结1"))
+        assertFalse("状态栏请求不应包含世界书条目", statusContents.contains("世界书正文XYZ"))
+        assertTrue("状态栏请求仍应保留窗口内历史", statusContents.contains("旧答2"))
+        assertTrue("状态栏请求仍应保留本轮输入", statusContents.contains("我打龙"))
+        assertTrue("状态栏请求仍应包含 assistant 正文", statusContents.contains("正文"))
+        assertEquals(StatusBarInstructions.DEFAULT_STATUS_INSTRUCTION, statusContents.last())
+    }
+
+    @Test
+    fun sendMessage_recordsInjectedWorldbookTitlesOnAssistantMessage() = runBlocking {
+        seedConversation()
+        seedPreset()
+        worldBookDao.seed(
+            conversationId = CONVERSATION_ID,
+            title = "高优先级",
+            keywords = "剑",
+            content = "世界书一正文",
+            priority = 10,
+            enabled = true,
+        )
+        worldBookDao.seed(
+            conversationId = CONVERSATION_ID,
+            title = "低优先级",
+            keywords = "剑",
+            content = "世界书二正文",
+            priority = 0,
+            enabled = true,
+        )
+        val api = FakeChatApi().apply { enqueue(chunks = listOf("好")) }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "我拔出剑").toList()
+
+        val stored = messageDao.all(CONVERSATION_ID).last()
+        assertEquals(
+            "世界书标题应按优先级顺序记录",
+            WorldbookTitles.encode(listOf("高优先级", "低优先级")),
+            stored.worldbookTitles,
+        )
+    }
+
+    @Test
+    fun sendMessage_noWorldbookMatch_recordsEmptyTitleList() = runBlocking {
+        seedConversation()
+        seedPreset()
+        val api = FakeChatApi().apply { enqueue(chunks = listOf("好")) }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "你好").toList()
+
+        val stored = messageDao.all(CONVERSATION_ID).last()
+        assertEquals("未命中世界书时应记录空数组（区分历史无记录）", "[]", stored.worldbookTitles)
+    }
+
+    @Test
+    fun sendMessage_worldbookTitles_onlyIncludeEntriesActuallySent() = runBlocking {
+        seedConversation()
+        seedPreset()
+        worldBookDao.seed(
+            conversationId = CONVERSATION_ID,
+            title = "世界书一",
+            keywords = "剑",
+            content = "aaaa",
+            priority = 10,
+            enabled = true,
+        )
+        worldBookDao.seed(
+            conversationId = CONVERSATION_ID,
+            title = "世界书二",
+            keywords = "剑",
+            content = "bbbb",
+            priority = 0,
+            enabled = true,
+        )
+        val api = FakeChatApi().apply { enqueue(chunks = listOf("好")) }
+
+        repository(
+            api = api,
+            settings = SettingsDataStore.AppSettings(contextLimitChars = 5),
+        ).sendMessage(CONVERSATION_ID, "剑").toList()
+
+        assertEquals(
+            "第二条世界书被上下文预算裁掉，不应出现在实际请求中",
+            listOf("aaaa", "剑"),
+            api.requests.single().messages.map { it.content },
+        )
+        val stored = messageDao.all(CONVERSATION_ID).last()
+        assertEquals(
+            "只记录实际发送的世界书标题",
+            WorldbookTitles.encode(listOf("世界书一")),
+            stored.worldbookTitles,
+        )
     }
 
     @Test

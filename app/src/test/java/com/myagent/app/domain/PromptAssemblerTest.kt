@@ -287,6 +287,75 @@ class PromptAssemblerTest {
         assertEquals(listOf("rr", "u"), result.map { it.content })
     }
 
+    @Test
+    fun assembleSections_keepsRecapAndWorldbookSeparatedFromOtherParts() {
+        val sections = PromptAssembler.assembleSections(
+            globalPrompt = "全局",
+            sessionPrompt = "会话",
+            storyRecap = "前情提要",
+            worldbookEntries = listOf(
+                entry(id = 1, content = "世界书一"),
+                entry(id = 2, content = "世界书二"),
+            ),
+            history = listOf(
+                message("user", "旧问"),
+                message("assistant", "旧答"),
+            ),
+            userInput = "新问",
+            contextLimitChars = 100_000,
+        )
+
+        assertEquals(listOf("全局", "会话"), sections.promptMessages.map { it.content })
+        assertEquals("前情提要", sections.storyRecap?.content)
+        assertEquals(listOf(1L, 2L), sections.worldbookEntries.map { it.id })
+        assertEquals(listOf("旧问", "旧答"), sections.historyMessages.map { it.content })
+        assertEquals("新问", sections.userMessage.content)
+        assertEquals(
+            "完整请求（正文）应包含全部组成部分",
+            listOf("全局", "会话", "前情提要", "世界书一", "世界书二", "旧问", "旧答", "新问"),
+            sections.allMessages().map { it.content },
+        )
+    }
+
+    @Test
+    fun assembleSections_withoutRecapAndWorldbook_dropsThemButKeepsOrder() {
+        val sections = PromptAssembler.assembleSections(
+            globalPrompt = "全局",
+            sessionPrompt = "会话",
+            postHistoryPrompt = "后置",
+            storyRecap = "前情提要",
+            worldbookEntries = listOf(entry(id = 1, content = "世界书一")),
+            history = listOf(message("assistant", "旧答")),
+            userInput = "新问",
+            contextLimitChars = 100_000,
+        )
+
+        assertEquals(
+            "状态栏精简请求应去掉前情提要与世界书，其余顺序不变",
+            listOf("全局", "会话", "旧答", "新问", "后置"),
+            sections.withoutRecapAndWorldbook().map { it.content },
+        )
+    }
+
+    @Test
+    fun assembleSections_trimmedWorldbookEntries_areExcluded() {
+        // 固定部分：输入 1 字符 + 两条世界书各 4 字符 = 9；预算 5 → 从末尾裁掉第二条后恰好 5。
+        val sections = PromptAssembler.assembleSections(
+            globalPrompt = "",
+            sessionPrompt = "",
+            worldbookEntries = listOf(
+                entry(id = 1, content = "aaaa", priority = 10),
+                entry(id = 2, content = "bbbb", priority = 0),
+            ),
+            history = emptyList(),
+            userInput = "u",
+            contextLimitChars = 5,
+        )
+
+        assertEquals("被预算裁掉的世界书不应出现在实际发送集合中", listOf(1L), sections.worldbookEntries.map { it.id })
+        assertEquals(listOf("aaaa", "u"), sections.allMessages().map { it.content })
+    }
+
     private fun entry(
         id: Long,
         content: String,

@@ -11,6 +11,7 @@ import com.myagent.app.domain.PromptAssembler
 import com.myagent.app.domain.StatusBarInstructions
 import com.myagent.app.domain.TokenEstimator
 import com.myagent.app.domain.WorldbookMatcher
+import com.myagent.app.domain.chat.WorldbookTitles
 import com.myagent.app.domain.statusbar.StatusBlockParser
 import com.myagent.app.domain.statusbar.StatusTemplate
 import com.myagent.app.domain.story.StoryMessage
@@ -46,12 +47,13 @@ import kotlinx.coroutines.withContext
  *   （内置 StatusBlock 与会话配置的额外标签）会被剔除；
  * - 状态栏请求在正文后追加 assistant 正文与"只输出状态栏"指令（可自定义；会话定义了
  *   「自定义状态栏」时按其分区与字段自动生成），沿用会话预设参数（可强制关闭思考模式，见 [StatusBarInstructions]）；
+ *   为减少发送量，状态栏请求**不携带前情提要与世界书条目**（其余上下文与正文请求一致）；
  * - 状态栏生成失败时只保留正文，并通过事件提示界面；
  * - 状态栏生成中被停止时，保留已收到的部分状态栏（自动补齐闭合标签）与正文一起落库。
  *
- * 三路请求（正文 / 状态栏 / 剧情总结）各自的 token 消耗优先取服务端返回的 usage，
- * 服务端未返回时（提前停止、兼容服务不返回等）回退 [TokenEstimator] 本地估算，
- * 并随 AI 消息落库（含"是否估算"标记），供聊天页在气泡下方展示。
+ * 每轮 AI 回复落库时同时记录本轮**实际发送**的世界书条目标题快照（[WorldbookTitles]），
+ * 供聊天页「世界书」按钮查看；三路请求（正文 / 状态栏 / 剧情总结）的 token 消耗优先取服务端
+ * 返回的 usage，服务端未返回时回退 [TokenEstimator] 本地估算（含"是否估算"标记）。
  *
  * @param conversationDao 会话 DAO
  * @param messageDao 消息 DAO
@@ -185,7 +187,9 @@ class ChatRepository(
         }
 
         // 世界书匹配：启用条目 → 领域匹配（含递归与优先级排序）。
-        val entries = worldBookDao.getEnabledByConversation(conversationId).map { entry ->
+        val worldbookEntities = worldBookDao.getEnabledByConversation(conversationId)
+        val worldbookTitleById = worldbookEntities.associate { it.id to it.title }
+        val entries = worldbookEntities.map { entry ->
             WorldbookMatcher.Entry(
                 entry.id,
                 splitKeywords(entry.keywords),
@@ -201,7 +205,7 @@ class ChatRepository(
             conversation.recursionDepth,
         )
 
-        val assembled = PromptAssembler.assemble(
+        val sections = PromptAssembler.assembleSections(
             globalPrompt = snapshot.globalPrompt,
             sessionPrompt = conversation.systemPrompt,
             postHistoryPrompt = conversation.postHistoryPrompt,
@@ -214,9 +218,19 @@ class ChatRepository(
 
         // 发送前把 {{user}} 宏替换为会话设置中的用户称呼（角色卡导入的提示词/世界书/开场白保留原样宏）。
         val userName = conversation.userName
-        val finalMessages = assembled.map { message ->
+        val finalMessages = sections.allMessages().map { message ->
             message.copy(content = message.content.replace("{{user}}", userName))
         }
+        // 状态栏请求的精简上下文：去掉前情提要与世界书条目，其余与正文请求一致。
+        val statusBaseMessages = sections.withoutRecapAndWorldbook().map { message ->
+            message.copy(content = message.content.replace("{{user}}", userName))
+        }
+        // 本轮实际发送给 AI 的世界书标题（上下文裁剪后仍保留的条目），随 AI 消息落库。
+        val worldbookTitlesJson = WorldbookTitles.encode(
+            sections.worldbookEntries.mapNotNull { entry ->
+                worldbookTitleById[entry.id]?.takeIf { it.isNotBlank() }
+            },
+        )
 
         val temperature = snapshot.temperature.toDouble()
 
@@ -248,6 +262,7 @@ class ChatRepository(
                     conversationId,
                     full.toString(),
                     usageOf(bodyPromptTokens, full.toString(), bodyServerUsage),
+                    worldbookTitlesJson,
                 )
                 throw e
             } catch (e: Exception) {
@@ -255,6 +270,7 @@ class ChatRepository(
                     conversationId,
                     full.toString(),
                     usageOf(bodyPromptTokens, full.toString(), bodyServerUsage),
+                    worldbookTitlesJson,
                 )
                 throw e
             }
@@ -262,6 +278,7 @@ class ChatRepository(
                 conversationId = conversationId,
                 content = full.toString(),
                 bodyUsage = usageOf(bodyPromptTokens, full.toString(), bodyServerUsage),
+                worldbookTitles = worldbookTitlesJson,
             )
             generateStorySummary(
                 conversationId = conversationId,
@@ -318,6 +335,7 @@ class ChatRepository(
                 conversationId,
                 visibleBody,
                 usageOf(bodyPromptTokens, rawBody.toString(), bodyServerUsage),
+                worldbookTitlesJson,
             )
             throw e
         } catch (e: Exception) {
@@ -325,6 +343,7 @@ class ChatRepository(
                 conversationId,
                 visibleBody,
                 usageOf(bodyPromptTokens, rawBody.toString(), bodyServerUsage),
+                worldbookTitlesJson,
             )
             throw e
         }
@@ -337,9 +356,9 @@ class ChatRepository(
             return@flow
         }
 
-        // 第二阶段——状态栏流式。
+        // 第二阶段——状态栏流式（精简上下文：不含前情提要与世界书条目）。
         emit(ChatStreamEvent.StatusStarted)
-        val statusMessages = finalMessages +
+        val statusMessages = statusBaseMessages +
             ChatMessage(role = ROLE_ASSISTANT, content = visibleBody) +
             ChatMessage(role = ROLE_SYSTEM, content = statusInstruction)
         val statusEffort = StatusBarInstructions.resolveStatusReasoningEffort(
@@ -387,6 +406,7 @@ class ChatRepository(
                     content = visibleBody + if (partial == null) "" else "\n\n" + partial,
                     bodyUsage = bodyUsage,
                     statusUsage = usageOf(statusPromptTokens, rawStatus.toString(), statusServerUsage),
+                    worldbookTitles = worldbookTitlesJson,
                 )
             }
             throw e
@@ -401,6 +421,7 @@ class ChatRepository(
             content = savedContent,
             bodyUsage = bodyUsage,
             statusUsage = statusUsage,
+            worldbookTitles = worldbookTitlesJson,
         )
         statusFailure?.let { emit(ChatStreamEvent.StatusFailed(it)) }
         generateStorySummary(
@@ -420,10 +441,11 @@ class ChatRepository(
         conversationId: Long,
         content: String,
         bodyUsage: TokenUsage? = null,
+        worldbookTitles: String = "",
     ) {
         if (content.isBlank()) return
         withContext(NonCancellable) {
-            saveAssistant(conversationId, content, bodyUsage)
+            saveAssistant(conversationId, content, bodyUsage, worldbookTitles = worldbookTitles)
         }
     }
 
@@ -433,6 +455,7 @@ class ChatRepository(
         content: String,
         bodyUsage: TokenUsage? = null,
         statusUsage: TokenUsage? = null,
+        worldbookTitles: String = "",
     ): Long {
         if (content.isBlank()) return 0L
         val id = messageDao.insert(
@@ -440,6 +463,7 @@ class ChatRepository(
                 conversationId = conversationId,
                 role = ROLE_ASSISTANT,
                 content = content,
+                worldbookTitles = worldbookTitles,
                 bodyPromptTokens = bodyUsage?.promptTokens,
                 bodyCompletionTokens = bodyUsage?.completionTokens,
                 bodyTokensEstimated = bodyUsage?.estimated,

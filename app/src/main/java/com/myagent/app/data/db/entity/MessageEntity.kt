@@ -41,6 +41,12 @@ data class MessageEntity(
     /** 剧情分支备选选项（剧情增强功能，仅 AI 消息使用）；多个选项按换行符分隔。 */
     @ColumnInfo(name = "branches")
     val branches: String = "",
+    /**
+     * 本轮实际发送给 AI 的世界书条目标题快照（JSON 数组，仅 AI 消息使用）：
+     * 空串=未记录（历史消息），`[]`=本轮未命中世界书。
+     */
+    @ColumnInfo(name = "worldbook_titles")
+    val worldbookTitles: String = "",
     /** 正文请求：本次发送（prompt）token 数；null=未记录（历史/导入消息）。 */
     @ColumnInfo(name = "body_prompt_tokens")
     val bodyPromptTokens: Int? = null,

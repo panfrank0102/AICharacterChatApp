@@ -56,6 +56,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.myagent.app.data.db.entity.MessageEntity
+import com.myagent.app.domain.chat.WorldbookTitles
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -68,15 +69,16 @@ private const val ROLE_ASSISTANT = "assistant"
 /** 流式气泡在 LazyColumn 中的固定 key。 */
 private const val STREAMING_ITEM_KEY = "streaming"
 
-/** 流式气泡中 token 统计的占位文案（流式结束、消息落库后显示真实估算）。 */
-private const val STREAMING_TOKEN_TEXT = "消耗统计中…"
-
 /**
  * 聊天页：展示当前会话的消息列表，支持流式输出、停止生成、重新生成、复制与删除。
  *
  * 消息区使用 [LazyColumn] 的 reverseLayout，使最新消息始终贴靠底部；流式输出时在底部
  * 额外渲染一个带光标的 AI 气泡；任一消息气泡长按可复制，点击「删除」会二次确认后
  * 删除该消息及其之后的全部消息。
+ *
+ * AI 气泡底部提供「消耗」按钮（有 token 数据时）与「世界书」按钮（仅最新一条 AI 回复）：
+ * 点击「消耗」在气泡下方展开本轮 token 详情（同时只展开一条）；点击「世界书」弹窗展示
+ * 本轮实际发送给 AI 的世界书标题（未命中时提示）。
  *
  * @param onBack 返回上一页。
  * @param onOpenSessionSettings 打开当前会话的设置页。
@@ -108,6 +110,12 @@ fun ChatScreen(
     val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var pendingDeleteId by remember { mutableStateOf<Long?>(null) }
+
+    /** 当前展开 token 详情的消息 id（同时只展开一条）；null=全部收起。 */
+    var expandedUsageId by remember { mutableStateOf<Long?>(null) }
+
+    /** 世界书弹窗内容：null=关闭；非 null 为本轮标题列表（空列表=未命中）。 */
+    var worldbookDialogTitles by remember { mutableStateOf<List<String>?>(null) }
 
     LaunchedEffect(error) {
         val message = error ?: return@LaunchedEffect
@@ -155,6 +163,8 @@ fun ChatScreen(
                 .padding(innerPadding)
                 .imePadding(),
         ) {
+            // 最新一条 AI 回复（仅最新页有效）：用于展示「世界书」按钮。
+            val latestAssistantId = page.messages.lastOrNull { it.role == ROLE_ASSISTANT }?.id
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
@@ -168,7 +178,6 @@ fun ChatScreen(
                         MessageBubble(
                             content = streamingText + "▌",
                             streamingStatusText = statusStreamText,
-                            tokenUsageText = STREAMING_TOKEN_TEXT,
                             isUser = false,
                             showRegenerate = false,
                             onLongClick = {},
@@ -180,11 +189,25 @@ fun ChatScreen(
                 items(page.messages.asReversed(), key = { it.id }) { message ->
                     val isLastMessage = message.id == page.messages.lastOrNull()?.id
                     val isAssistant = message.role == ROLE_ASSISTANT
+                    val usageText = if (isAssistant) tokenUsageText(message) else ""
                     MessageBubble(
                         content = message.content,
                         summary = message.summary,
                         branches = message.branches,
-                        tokenUsageText = if (isAssistant) tokenUsageText(message) else "",
+                        tokenUsageText = usageText,
+                        showUsageButton = usageText.isNotBlank(),
+                        usageExpanded = expandedUsageId == message.id,
+                        onUsageClick = {
+                            // 同时只展开一条：点已展开的收起，点其他条切换。
+                            expandedUsageId = if (expandedUsageId == message.id) null else message.id
+                        },
+                        showWorldbookButton = isAssistant &&
+                            message.worldbookTitles.isNotBlank() &&
+                            !page.hasNewer &&
+                            message.id == latestAssistantId,
+                        onWorldbookClick = {
+                            worldbookDialogTitles = WorldbookTitles.decode(message.worldbookTitles)
+                        },
                         isUser = message.role == ROLE_USER,
                         // 「重新生成」只出现在整段会话的最后一条 AI 回复（即最新页的末条）。
                         showRegenerate = !streaming && isAssistant && !page.hasNewer && isLastMessage,
@@ -247,18 +270,50 @@ fun ChatScreen(
             },
         )
     }
+
+    val dialogWorldbookTitles = worldbookDialogTitles
+    if (dialogWorldbookTitles != null) {
+        AlertDialog(
+            onDismissRequest = { worldbookDialogTitles = null },
+            title = { Text(text = "本轮世界书") },
+            text = {
+                if (dialogWorldbookTitles.isEmpty()) {
+                    Text(text = "本轮未命中世界书")
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        dialogWorldbookTitles.forEach { title ->
+                            Text(text = "· $title")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { worldbookDialogTitles = null }) {
+                    Text(text = "关闭")
+                }
+            },
+        )
+    }
 }
 
 /**
  * 单条消息气泡：用户消息靠右、AI 消息靠左，长按复制，下方提供删除按钮；
  * 最后一条 AI 回复额外显示「重新生成」。剧情增强会话的 AI 气泡还会在正文下方
- * 显示剧情总结块与（可选）四个剧情分支按钮。AI 气泡下方另显示本轮 token 消耗估算。
+ * 显示剧情总结块与（可选）四个剧情分支按钮。
+ *
+ * AI 气泡底部按需提供「消耗」与「世界书」按钮：点「消耗」在气泡下方展开/收起本轮 token
+ * 详情（由调用方保证同时只展开一条）；点「世界书」由调用方弹窗展示本轮世界书标题。
  *
  * @param content 气泡正文。
  * @param summary 剧情总结（剧情增强）；空白不显示。
  * @param branches 剧情分支选项（按换行分隔）；空白不显示。
  * @param streamingStatusText 状态栏优化·流式阶段的状态栏原文（非空时渐进渲染面板）。
- * @param tokenUsageText token 统计文本（可多行，如「正文 发送 800 · 生成 400」）；空白不显示。
+ * @param tokenUsageText token 详情文本（可多行，如「正文 发送 800 · 生成 400」）；空白时「消耗」按钮不显示。
+ * @param showUsageButton 是否显示「消耗」按钮（有 token 数据时由调用方传入 true）。
+ * @param usageExpanded 是否已展开 token 详情。
+ * @param onUsageClick 点击「消耗」按钮的回调（切换展开/收起）。
+ * @param showWorldbookButton 是否显示「世界书」按钮（仅最新一条 AI 回复）。
+ * @param onWorldbookClick 点击「世界书」按钮的回调（由调用方弹窗展示标题）。
  * @param isUser 是否为用户消息（决定对齐方式与配色）。
  * @param showRegenerate 是否显示「重新生成」按钮。
  * @param onLongClick 长按气泡的回调（复制内容）。
@@ -279,6 +334,11 @@ private fun MessageBubble(
     summary: String = "",
     branches: String = "",
     tokenUsageText: String = "",
+    showUsageButton: Boolean = false,
+    usageExpanded: Boolean = false,
+    onUsageClick: () -> Unit = {},
+    showWorldbookButton: Boolean = false,
+    onWorldbookClick: () -> Unit = {},
     onBranchClick: (String) -> Unit = {},
 ) {
     val bubbleColor = if (isUser) {
@@ -334,15 +394,17 @@ private fun MessageBubble(
                 }
             }
         }
-        if (tokenUsageText.isNotBlank()) {
-            Text(
-                text = tokenUsageText,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp, start = 4.dp),
-            )
-        }
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (showUsageButton) {
+                TextButton(onClick = onUsageClick) {
+                    Text(text = "消耗", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            if (showWorldbookButton) {
+                TextButton(onClick = onWorldbookClick) {
+                    Text(text = "世界书", style = MaterialTheme.typography.labelSmall)
+                }
+            }
             onDelete?.let { deleteAction ->
                 TextButton(onClick = deleteAction) {
                     Text(text = "删除", style = MaterialTheme.typography.labelSmall)
@@ -353,6 +415,14 @@ private fun MessageBubble(
                     Text(text = "重新生成", style = MaterialTheme.typography.labelSmall)
                 }
             }
+        }
+        if (usageExpanded && tokenUsageText.isNotBlank()) {
+            Text(
+                text = tokenUsageText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, top = 2.dp),
+            )
         }
     }
 }
