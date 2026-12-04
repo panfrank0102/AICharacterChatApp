@@ -1091,25 +1091,41 @@ class ChatRepositoryTest {
     }
 
     @Test
-    fun sendMessage_storyRecap_participatesInWorldbookScan() = runBlocking {
+    fun sendMessage_storyEnhancement_scansOnlyWindowAndExcludesOutOfWindowHistory() = runBlocking {
         seedConversation(storyEnhancement = true, storyRounds = 1)
         seedPreset()
-        // 超窗消息（第 0 轮）：其总结含"钥匙"关键词。
-        messageDao.seed(conversationId = CONVERSATION_ID, role = "user", content = "第零问")
+        // 超窗消息（第 0 轮）：原文与总结分别含"古剑"和"钥匙"关键词，均不应触发世界书。
+        messageDao.seed(conversationId = CONVERSATION_ID, role = "user", content = "第零问提到古剑")
         messageDao.seed(
             conversationId = CONVERSATION_ID,
             role = "assistant",
             content = "第零答",
             summary = "主角在桥下捡到一把钥匙",
         )
-        // 窗口内消息（第 1 轮）。
+        // 窗口内消息（第 1 轮）：含"灯塔"关键词，应触发世界书。
         messageDao.seed(conversationId = CONVERSATION_ID, role = "user", content = "第一问")
-        messageDao.seed(conversationId = CONVERSATION_ID, role = "assistant", content = "第一答", summary = "第一答总结")
+        messageDao.seed(conversationId = CONVERSATION_ID, role = "assistant", content = "第一答看到灯塔", summary = "第一答总结")
         worldBookDao.seed(
             conversationId = CONVERSATION_ID,
             title = "钥匙条目",
             keywords = "钥匙",
             content = "钥匙条目正文",
+            priority = 5,
+            enabled = true,
+        )
+        worldBookDao.seed(
+            conversationId = CONVERSATION_ID,
+            title = "古剑条目",
+            keywords = "古剑",
+            content = "古剑条目正文",
+            priority = 5,
+            enabled = true,
+        )
+        worldBookDao.seed(
+            conversationId = CONVERSATION_ID,
+            title = "灯塔条目",
+            keywords = "灯塔",
+            content = "灯塔条目正文",
             priority = 5,
             enabled = true,
         )
@@ -1125,9 +1141,17 @@ class ChatRepositoryTest {
             "前情提要应包含超窗总结",
             request.messages.any { it.content == "主角在桥下捡到一把钥匙" },
         )
-        assertTrue(
-            "前情提要中的关键词应命中世界书",
+        assertFalse(
+            "前情提要中的关键词不应命中世界书",
             request.messages.any { it.content == "钥匙条目正文" },
+        )
+        assertFalse(
+            "超窗原文中的关键词不应命中世界书",
+            request.messages.any { it.content == "古剑条目正文" },
+        )
+        assertTrue(
+            "窗口内原文中的关键词应命中世界书",
+            request.messages.any { it.content == "灯塔条目正文" },
         )
     }
 

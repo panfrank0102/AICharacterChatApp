@@ -178,10 +178,9 @@ class ChatRepository(
             enhancementEnabled = conversation.storyEnhancement,
         )
 
-        // 世界书扫描文本：剧情增强时 = 前情提要 + 窗口原话；否则 = 最近 scanCount 条原文。
+        // 世界书扫描文本：剧情增强时 = 窗口内最近原文（不扫描前情提要与超窗历史）；否则 = 最近 scanCount 条原文。
         val scanTexts = if (conversation.storyEnhancement) {
-            listOfNotNull(storyContext.recap.takeIf { it.isNotBlank() }) +
-                storyContext.window.map { it.content }
+            storyContext.window.map { it.content }
         } else {
             historyBefore.takeLast(conversation.scanCount).map { it.content }
         }
