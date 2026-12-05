@@ -1,5 +1,7 @@
 package com.myagent.app.ui.settings
 
+import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,14 +11,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +30,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -40,13 +46,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.myagent.app.data.prefs.SettingsDataStore
+import com.myagent.app.ui.theme.LocalChatPalette
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 
 /**
- * 全局设置页：集中维护全局提示词、默认预设、上下文长度上限与 temperature。
+ * 全局设置页：集中维护外观与阅读、全局提示词、默认预设、上下文长度上限与 temperature。
  *
  * @param onBack 返回上一页。
  * @param onOpenPresetList 打开模型预设列表页。
@@ -92,7 +105,7 @@ fun GlobalSettingsScreen(
                 title = { Text("全局设置") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
                 },
             )
@@ -107,6 +120,15 @@ fun GlobalSettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            AppearanceSettingsCard(
+                themeMode = settings.themeMode,
+                dynamicColor = settings.dynamicColor,
+                chatFontScale = settings.chatFontScale,
+                onThemeModeChange = vm::setThemeMode,
+                onDynamicColorChange = vm::setDynamicColor,
+                onFontScaleChange = vm::setChatFontScale,
+            )
+
             SettingEntryCard(
                 title = "全局提示词",
                 subtitle = globalPromptPreview(settings.globalPrompt),
@@ -232,6 +254,127 @@ fun GlobalSettingsScreen(
                 subtitle = "新建、编辑或删除模型预设",
                 onClick = onOpenPresetList,
             )
+        }
+    }
+}
+
+/**
+ * 外观与阅读设置卡片：主题模式切换、Android 12+ 动态取色开关、聊天正文字号与即时预览。
+ */
+@Composable
+private fun AppearanceSettingsCard(
+    themeMode: SettingsDataStore.ThemeMode,
+    dynamicColor: Boolean,
+    chatFontScale: Float,
+    onThemeModeChange: (SettingsDataStore.ThemeMode) -> Unit,
+    onDynamicColorChange: (Boolean) -> Unit,
+    onFontScaleChange: (Float) -> Unit,
+) {
+    val chatPalette = LocalChatPalette.current
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(text = "外观与阅读", style = MaterialTheme.typography.titleMedium)
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "主题模式",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SettingsDataStore.ThemeMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = themeMode == mode,
+                            onClick = { onThemeModeChange(mode) },
+                            label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "跟随系统动态取色", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "关闭时使用内置暖纸浅色 / 炭蓝夜读配色",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = dynamicColor,
+                        onCheckedChange = onDynamicColorChange,
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "聊天正文字号",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SettingsDataStore.CHAT_FONT_SCALE_OPTIONS.forEach { (scale, label) ->
+                        FilterChip(
+                            selected = abs(chatFontScale - scale) < 0.02f,
+                            onClick = { onFontScaleChange(scale) },
+                            label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                // 字号与配色即时预览框（展示动作斜体与台词对比）
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = chatPalette.aiCardContainer,
+                    border = BorderStroke(0.5.dp, chatPalette.aiCardBorder),
+                ) {
+                    val baseBody = MaterialTheme.typography.bodyMedium
+                    val previewText = remember(chatPalette.actionItalicText) {
+                        buildAnnotatedString {
+                            withStyle(
+                                SpanStyle(
+                                    fontStyle = FontStyle.Italic,
+                                    color = chatPalette.actionItalicText,
+                                ),
+                            ) {
+                                append("推开酒馆沉重的橡木门，壁炉的暖光映在杯沿。")
+                            }
+                            append("\n「今晚风雪很大，先喝杯热的再聊吧。」")
+                        }
+                    }
+                    Text(
+                        text = previewText,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        style = baseBody.copy(
+                            fontSize = baseBody.fontSize * chatFontScale,
+                            lineHeight = baseBody.lineHeight * chatFontScale,
+                        ),
+                    )
+                }
+            }
         }
     }
 }

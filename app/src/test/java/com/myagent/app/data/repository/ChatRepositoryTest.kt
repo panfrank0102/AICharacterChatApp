@@ -1688,6 +1688,12 @@ private class FakeSettingsRepository(
     override suspend fun setTemperature(v: Float) = Unit
 
     override suspend fun setDefaultPresetId(v: Long?) = Unit
+
+    override suspend fun setThemeMode(v: SettingsDataStore.ThemeMode) = Unit
+
+    override suspend fun setDynamicColor(v: Boolean) = Unit
+
+    override suspend fun setChatFontScale(v: Float) = Unit
 }
 
 /** 按队列依次响应、记录请求参数的假 [ChatApi]。 */

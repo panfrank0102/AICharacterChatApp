@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 
 /**
- * 全局设置仓库：统一暴露全局提示词、上下文长度上限、temperature 与默认预设的读写能力。
+ * 全局设置仓库：统一暴露全局提示词、上下文长度上限、temperature、默认预设与外观设置的读写能力。
  *
  * 界面层只依赖本接口，生产环境使用 [DataStoreSettingsRepository]，单元测试可注入内存假实现。
  */
@@ -28,6 +28,15 @@ interface SettingsRepository {
 
     /** 更新默认模型预设；传 null 表示取消默认预设。 */
     suspend fun setDefaultPresetId(v: Long?)
+
+    /** 更新主题模式。 */
+    suspend fun setThemeMode(v: SettingsDataStore.ThemeMode)
+
+    /** 更新是否开启动态取色。 */
+    suspend fun setDynamicColor(v: Boolean)
+
+    /** 更新聊天正文字号缩放倍率。 */
+    suspend fun setChatFontScale(v: Float)
 }
 
 /**
@@ -56,5 +65,17 @@ class DataStoreSettingsRepository : SettingsRepository {
 
     override suspend fun setDefaultPresetId(v: Long?) {
         SettingsDataStore.setDefaultPresetId(v)
+    }
+
+    override suspend fun setThemeMode(v: SettingsDataStore.ThemeMode) {
+        SettingsDataStore.setThemeMode(v)
+    }
+
+    override suspend fun setDynamicColor(v: Boolean) {
+        SettingsDataStore.setDynamicColor(v)
+    }
+
+    override suspend fun setChatFontScale(v: Float) {
+        SettingsDataStore.setChatFontScale(v)
     }
 }

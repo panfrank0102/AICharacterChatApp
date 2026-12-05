@@ -57,4 +57,19 @@ class GlobalSettingsViewModel(
     fun setGlobalPrompt(v: String) = viewModelScope.launch {
         settingsRepository.setGlobalPrompt(v)
     }
+
+    /** 设置应用主题模式。 */
+    fun setThemeMode(v: SettingsDataStore.ThemeMode) = viewModelScope.launch {
+        settingsRepository.setThemeMode(v)
+    }
+
+    /** 设置是否开启系统动态取色。 */
+    fun setDynamicColor(v: Boolean) = viewModelScope.launch {
+        settingsRepository.setDynamicColor(v)
+    }
+
+    /** 设置聊天正文字号缩放倍率。 */
+    fun setChatFontScale(v: Float) = viewModelScope.launch {
+        settingsRepository.setChatFontScale(v)
+    }
 }

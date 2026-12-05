@@ -1,6 +1,7 @@
 package com.myagent.app.data.prefs
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -26,6 +27,30 @@ object SettingsDataStore {
     private val contextLimitCharsKey = intPreferencesKey("context_limit_chars")
     private val temperatureKey = floatPreferencesKey("temperature")
     private val defaultPresetIdKey = longPreferencesKey("default_preset_id")
+    private val themeModeKey = stringPreferencesKey("theme_mode")
+    private val dynamicColorKey = booleanPreferencesKey("dynamic_color")
+    private val chatFontScaleKey = floatPreferencesKey("chat_font_scale")
+
+    /** 应用主题模式。 */
+    enum class ThemeMode(val storageKey: String, val label: String) {
+        SYSTEM("system", "跟随系统"),
+        LIGHT("light", "暖纸浅色"),
+        DARK("dark", "炭蓝夜读"),
+        ;
+
+        companion object {
+            fun fromKey(raw: String?): ThemeMode =
+                entries.firstOrNull { it.storageKey == raw } ?: SYSTEM
+        }
+    }
+
+    /** 聊天正文字号缩放可选档位。 */
+    val CHAT_FONT_SCALE_OPTIONS: List<Pair<Float, String>> = listOf(
+        0.90f to "小",
+        1.00f to "标准",
+        1.12f to "大",
+        1.25f to "特大",
+    )
 
     /** 全局设置的快照。 */
     data class AppSettings(
@@ -33,6 +58,9 @@ object SettingsDataStore {
         val contextLimitChars: Int = 100_000,
         val temperature: Float = 0.7f,
         val defaultPresetId: Long? = null,
+        val themeMode: ThemeMode = ThemeMode.SYSTEM,
+        val dynamicColor: Boolean = false,
+        val chatFontScale: Float = 1.0f,
     )
 
     /** 使用 Application Context 完成初始化（幂等）。 */
@@ -48,6 +76,9 @@ object SettingsDataStore {
                 contextLimitChars = prefs[contextLimitCharsKey] ?: 100_000,
                 temperature = prefs[temperatureKey] ?: 0.7f,
                 defaultPresetId = prefs[defaultPresetIdKey]?.takeIf { it != -1L },
+                themeMode = ThemeMode.fromKey(prefs[themeModeKey]),
+                dynamicColor = prefs[dynamicColorKey] ?: false,
+                chatFontScale = (prefs[chatFontScaleKey] ?: 1.0f).coerceIn(0.85f, 1.35f),
             )
         }
 
@@ -72,6 +103,24 @@ object SettingsDataStore {
     suspend fun setDefaultPresetId(value: Long?) {
         appContext.dataStore.edit { prefs ->
             prefs[defaultPresetIdKey] = value ?: -1L
+        }
+    }
+
+    suspend fun setThemeMode(value: ThemeMode) {
+        appContext.dataStore.edit { prefs ->
+            prefs[themeModeKey] = value.storageKey
+        }
+    }
+
+    suspend fun setDynamicColor(value: Boolean) {
+        appContext.dataStore.edit { prefs ->
+            prefs[dynamicColorKey] = value
+        }
+    }
+
+    suspend fun setChatFontScale(value: Float) {
+        appContext.dataStore.edit { prefs ->
+            prefs[chatFontScaleKey] = value.coerceIn(0.85f, 1.35f)
         }
     }
 }
