@@ -179,13 +179,18 @@ class ChatRepository(
         )
 
         // 世界书扫描文本：剧情增强时 = 窗口内最近原文（不扫描前情提要与超窗历史）；否则 = 最近 scanCount 条原文。
-        // 扫描前剔除状态栏标记（StatusBlock 及额外配置的剔除标签），避免状态栏常驻词每轮反复触发世界书。
+        // 扫描前剔除状态栏标记（含 Status 与额外配置标签）及 <thinking>/<think> 思维链，避免常驻词与推理草稿反复触发世界书。
         val stripTags = StatusBlockParser.parseTagNames(conversation.statusStripTags)
+        val scanStripTags = (stripTags + "Status").distinctBy { it.lowercase() }
+        val cleanForScan: (String) -> String = { raw ->
+            StatusBlockParser.stripThinkingBlocks(
+                StatusBlockParser.stripStatusBlocks(raw, scanStripTags),
+            )
+        }
         val scanTexts = if (conversation.storyEnhancement) {
-            storyContext.window.map { StatusBlockParser.stripStatusBlocks(it.content, stripTags) }
+            storyContext.window.map { cleanForScan(it.content) }
         } else {
-            historyBefore.takeLast(conversation.scanCount)
-                .map { StatusBlockParser.stripStatusBlocks(it.content, stripTags) }
+            historyBefore.takeLast(conversation.scanCount).map { cleanForScan(it.content) }
         }
 
         // 世界书匹配：启用条目 → 领域匹配（含递归与优先级排序）。
@@ -193,10 +198,11 @@ class ChatRepository(
         val worldbookTitleById = worldbookEntities.associate { it.id to it.title }
         val entries = worldbookEntities.map { entry ->
             WorldbookMatcher.Entry(
-                entry.id,
-                splitKeywords(entry.keywords),
-                entry.content,
-                entry.priority,
+                id = entry.id,
+                keywords = splitKeywords(entry.keywords),
+                content = entry.content,
+                priority = entry.priority,
+                constant = entry.constant,
             )
         }
         val matched = WorldbookMatcher.match(
@@ -552,7 +558,11 @@ class ChatRepository(
         temperature: Double,
     ): String? {
         if (messageId == 0L || !conversation.storyEnhancement) return null
-        val bodyOnly = StatusBlockParser.stripStatusBlocks(content)
+        val stripTags = StatusBlockParser.parseTagNames(conversation.statusStripTags)
+        val summaryStripTags = (stripTags + "Status").distinctBy { it.lowercase() }
+        val bodyOnly = StatusBlockParser.stripThinkingBlocks(
+            StatusBlockParser.stripStatusBlocks(content, summaryStripTags),
+        )
         if (bodyOnly.isBlank()) return null
         val instruction = StorySummaryInstructions.summaryInstruction(conversation.storyBranches)
         val summaryMessages = listOf(

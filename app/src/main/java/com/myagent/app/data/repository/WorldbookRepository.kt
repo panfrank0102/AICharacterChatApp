@@ -29,6 +29,7 @@ class WorldbookRepository(private val dao: WorldBookDao) {
      *
      * @param id 条目 id，0 表示新增。
      * @param keywords 关键词列表，落库前用换行符连接。
+     * @param constant 是否常驻注入（无需关键词匹配，每轮必生效）。
      */
     suspend fun save(
         id: Long = 0,
@@ -38,6 +39,7 @@ class WorldbookRepository(private val dao: WorldBookDao) {
         content: String,
         priority: Int = 0,
         enabled: Boolean = true,
+        constant: Boolean = false,
     ) {
         val joinedKeywords = keywords.joinToString("\n")
         val existing = if (id == 0L) null else dao.getById(id)
@@ -50,6 +52,7 @@ class WorldbookRepository(private val dao: WorldBookDao) {
                     content = content,
                     priority = priority,
                     enabled = enabled,
+                    constant = constant,
                 ),
             )
         } else {
@@ -62,6 +65,7 @@ class WorldbookRepository(private val dao: WorldBookDao) {
                     content = content,
                     priority = priority,
                     enabled = enabled,
+                    constant = constant,
                 ),
             )
         }
@@ -76,10 +80,13 @@ class WorldbookRepository(private val dao: WorldBookDao) {
     suspend fun toMatcherEntries(conversationId: Long): List<WorldbookMatcher.Entry> =
         getEnabledByConversation(conversationId).map { entry ->
             WorldbookMatcher.Entry(
-                entry.id,
-                entry.keywords.split('\n', ',').map { keyword -> keyword.trim() }.filter { keyword -> keyword.isNotEmpty() },
-                entry.content,
-                entry.priority,
+                id = entry.id,
+                keywords = entry.keywords.split('\n', ',')
+                    .map { keyword -> keyword.trim() }
+                    .filter { keyword -> keyword.isNotEmpty() },
+                content = entry.content,
+                priority = entry.priority,
+                constant = entry.constant,
             )
         }
 }

@@ -37,6 +37,7 @@ data class WorldBookExportEntry(
     val content: String,
     val priority: Int,
     val enabled: Boolean,
+    val constant: Boolean = false,
 )
 
 /**
@@ -84,6 +85,8 @@ object CharacterCardBuilder {
                         comment = entry.title,
                         name = entry.title,
                         content = entry.content,
+                        constant = entry.constant,
+                        selective = entry.keywords.isNotEmpty(),
                         priority = entry.priority,
                         insertionOrder = entry.priority,
                         enabled = entry.enabled,

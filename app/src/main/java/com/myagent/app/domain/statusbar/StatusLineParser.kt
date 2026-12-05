@@ -28,6 +28,8 @@ internal object StatusLineParser {
     /** 匹配 `当前/上限`，排除前后再紧跟 `/数字` 的日期写法（如 2026/05/12）。 */
     private val fractionRegex = Regex("(?<!/\\d{0,4})(?<!\\d/)(\\d+(?:\\.\\d+)?)\\s*/\\s*(\\d+(?:\\.\\d+)?)(?!\\s*/\\s*\\d)")
     private val percentRegex = Regex("(\\d+(?:\\.\\d+)?)\\s*%")
+    /** 兼容酒馆卡（如瑟拉斯大陆）的字符进度条，例如 `【▓▓▓▓░░░░░】`。 */
+    private val blockBarRegex = Regex("([▓█■]+)([░▒□]+)")
 
     /** 把一段状态栏纯文本按行解析为 [StatusEntryLine] 列表。 */
     fun parse(text: String): List<StatusEntryLine> {
@@ -74,6 +76,16 @@ internal object StatusLineParser {
             val pct = percentMatch.groupValues[1].toFloatOrNull()
             if (pct != null && pct in 0f..100f) {
                 return (pct / 100f).coerceIn(0f, 1f)
+            }
+        }
+
+        val blockMatch = blockBarRegex.find(value)
+        if (blockMatch != null) {
+            val filled = blockMatch.groupValues[1].length
+            val empty = blockMatch.groupValues[2].length
+            val total = filled + empty
+            if (total >= 4) {
+                return (filled.toFloat() / total.toFloat()).coerceIn(0f, 1f)
             }
         }
 

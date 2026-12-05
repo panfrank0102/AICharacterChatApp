@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,15 +43,13 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.launch
 
 /** 表单校验失败时的提示文案。 */
-private const val EMPTY_FORM_MESSAGE = "请填写标题、关键词和正文"
+private const val EMPTY_FORM_MESSAGE = "请填写标题和正文，并填写关键词或开启常驻注入"
 
 /**
  * 世界书条目编辑页。
  *
  * 新建条目时表单为空，编辑已有条目时在条目加载完成后回填一次；
- * 标题、关键词、正文均为空（或关键词拆分后为空）时不允许保存并给出提示。
- *
- * @param onBack 返回上一页；保存成功后也通过它返回。
+ * 常驻注入开启时允许关键词为空，否则要求至少填写一个关键词。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,6 +68,7 @@ fun WorldbookEntryEditScreen(onBack: () -> Unit) {
     var content by rememberSaveable { mutableStateOf("") }
     var priorityText by rememberSaveable { mutableStateOf("0") }
     var enabled by rememberSaveable { mutableStateOf(true) }
+    var constant by rememberSaveable { mutableStateOf(false) }
     var formFilled by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(entry) {
@@ -79,6 +79,7 @@ fun WorldbookEntryEditScreen(onBack: () -> Unit) {
             content = loaded.content
             priorityText = loaded.priority.toString()
             enabled = loaded.enabled
+            constant = loaded.constant
             formFilled = true
         }
     }
@@ -87,7 +88,7 @@ fun WorldbookEntryEditScreen(onBack: () -> Unit) {
         val keywords = keywordsText.split('\n', ',')
             .map { it.trim() }
             .filter { it.isNotEmpty() }
-        if (title.isBlank() || keywords.isEmpty() || content.isBlank()) {
+        if (title.isBlank() || content.isBlank() || (!constant && keywords.isEmpty())) {
             coroutineScope.launch {
                 snackbarHostState.showSnackbar(EMPTY_FORM_MESSAGE)
             }
@@ -98,6 +99,7 @@ fun WorldbookEntryEditScreen(onBack: () -> Unit) {
                 content = content,
                 priorityText = priorityText,
                 enabled = enabled,
+                constant = constant,
                 onSaved = onBack,
             )
         }
@@ -105,19 +107,25 @@ fun WorldbookEntryEditScreen(onBack: () -> Unit) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(if (vm.entryId > 0L) "编辑条目" else "新建条目") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                actions = {
-                    TextButton(onClick = saveEntry) {
-                        Text("保存")
-                    }
-                },
-            )
+            Column {
+                TopAppBar(
+                    title = { Text(if (vm.entryId > 0L) "编辑条目" else "新建条目") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                    actions = {
+                        TextButton(onClick = saveEntry) {
+                            Text("保存")
+                        }
+                    },
+                )
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                )
+            }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
@@ -139,7 +147,15 @@ fun WorldbookEntryEditScreen(onBack: () -> Unit) {
                 value = keywordsText,
                 onValueChange = { input -> keywordsText = input },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("关键词（每行一个，可用逗号分隔）") },
+                label = {
+                    Text(
+                        if (constant) {
+                            "关键词（已开启常驻，可留空）"
+                        } else {
+                            "关键词（每行一个，可用逗号分隔）"
+                        },
+                    )
+                },
                 minLines = 2,
                 maxLines = 4,
             )
@@ -159,6 +175,23 @@ fun WorldbookEntryEditScreen(onBack: () -> Unit) {
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("常驻注入", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = "无需关键词匹配，只要启用则每轮对话必注入",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = constant,
+                    onCheckedChange = { checked -> constant = checked },
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,

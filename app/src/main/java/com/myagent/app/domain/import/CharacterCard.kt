@@ -71,6 +71,7 @@ data class WorldBookEntry(
     val secondaryKeys: List<String> = emptyList(),
     val content: String = "",
     val priority: Int? = null,
+    val insertionOrder: Int? = null,
     val enabled: Boolean = true,
     val constant: Boolean = false,
     val selective: Boolean = false,

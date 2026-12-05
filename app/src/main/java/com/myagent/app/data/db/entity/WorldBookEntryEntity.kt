@@ -33,4 +33,6 @@ data class WorldBookEntryEntity(
     val content: String,
     val priority: Int = 0,
     val enabled: Boolean = true,
+    /** 是否常驻注入（蓝灯条目：无需关键词匹配，启用时每轮必注入）。 */
+    val constant: Boolean = false,
 )

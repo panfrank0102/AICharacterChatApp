@@ -307,4 +307,56 @@ class StatusBlockParserTest {
         assertNull(StatusBlockParser.buildPartialStatusBlock("<StatusBlock>"))
         assertNull(StatusBlockParser.buildPartialStatusBlock("没有标签"))
     }
+
+    // ------------------------------------------------------------------
+    // 思维链折叠与 <Status>[分区] 兼容解析
+    // ------------------------------------------------------------------
+
+    @Test
+    fun parse_thinkingBlock_extractsThinkingAndStreamingInProgress() {
+        val completed = "<thinking>\nNPC分析：无\n</thinking>\n\n风雪呼啸。"
+        val blocks = StatusBlockParser.parse(completed)
+
+        assertEquals(
+            listOf(
+                ChatContentBlock.Thinking(text = "NPC分析：无", inProgress = false),
+                ChatContentBlock.Text("\n\n风雪呼啸。"),
+            ),
+            blocks,
+        )
+
+        val streamingUnclosed = "<thinking>\n正在推算命中率"
+        assertEquals(
+            listOf(ChatContentBlock.Thinking(text = "正在推算命中率", inProgress = true)),
+            StatusBlockParser.parse(streamingUnclosed, streaming = true),
+        )
+    }
+
+    @Test
+    fun stripThinkingBlocks_removesThinkingAndThinkTags() {
+        val raw = "<thinking>内部计算</thinking>故事正文<think>补充推理</think>结尾"
+        assertEquals("故事正文结尾", StatusBlockParser.stripThinkingBlocks(raw))
+    }
+
+    @Test
+    fun parse_bracketStatusTag_recognizesSectionsAndLeadingCodeFence() {
+        val raw = """
+            故事结束。
+            ```
+            <Status>
+            [👤角色信息]
+            角色: 人类 "剑士"
+            📍地点: 橡木酒馆
+            [📊角色状态]
+            ❤生命值: 【▓▓▓▓░░░░░░】 4-10
+            ```
+            </Status>
+        """.trimIndent()
+
+        val blocks = StatusBlockParser.parse(raw)
+        assertEquals(2, blocks.size)
+        assertEquals(ChatContentBlock.Text("故事结束。\n"), blocks[0])
+        val panel = blocks[1] as ChatContentBlock.StatusPanel
+        assertEquals(listOf("👤角色信息", "📊角色状态"), panel.sections.map { it.title })
+    }
 }

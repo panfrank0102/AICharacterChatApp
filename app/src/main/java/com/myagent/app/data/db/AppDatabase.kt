@@ -26,7 +26,8 @@ import com.myagent.app.data.db.entity.WorldBookEntryEntity
  * 7→8（会话新增自定义状态栏定义与正文剔除标签字段）、
  * 8→9（消息新增正文/状态栏/剧情总结三路请求的 token 字段）、
  * 9→10（消息新增三路 token 的"是否本地估算"标记字段）
- * 与 10→11（消息新增本轮注入世界书标题快照字段）、11→12（会话新增角色头像路径字段）的显式迁移；
+ * 与 10→11（消息新增本轮注入世界书标题快照字段）、11→12（会话新增角色头像路径字段）、
+ * 12→13（世界书条目新增常驻开关字段）的显式迁移；
  * 其余版本变化仍采用重建表策略（[RoomDatabase.Builder.fallbackToDestructiveMigration]）。
  */
 @Database(
@@ -36,7 +37,7 @@ import com.myagent.app.data.db.entity.WorldBookEntryEntity
         MessageEntity::class,
         WorldBookEntryEntity::class,
     ],
-    version = 12,
+    version = 13,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -146,6 +147,13 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** 12 → 13：世界书条目新增常驻注入标记（constant），历史条目默认为 0（按关键词触发）。 */
+        private val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE worldbook_entry ADD COLUMN constant INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         /** 使用 Application Context 创建（或复用）数据库单例。 */
         fun init(context: Context) {
             synchronized(this) {
@@ -167,6 +175,7 @@ abstract class AppDatabase : RoomDatabase() {
                             MIGRATION_9_10,
                             MIGRATION_10_11,
                             MIGRATION_11_12,
+                            MIGRATION_12_13,
                         )
                         .fallbackToDestructiveMigration(dropAllTables = true)
                         .build()

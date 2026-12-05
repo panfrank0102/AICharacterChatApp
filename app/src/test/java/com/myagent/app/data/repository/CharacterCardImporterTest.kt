@@ -111,8 +111,9 @@ class CharacterCardImporterTest {
     @Test
     fun import_realCardIfPresent_mapsAllFields() = runBlocking {
         val file = listOf(
-            File("D:/Codex/MyAgent_android/艾诺迪亚大陆.png"),
+            File("艾诺迪亚大陆.png"),
             File("../艾诺迪亚大陆.png"),
+            File("D:/Codex/MyAgent_android/艾诺迪亚大陆.png"),
         ).firstOrNull { it.isFile }
         if (file == null) {
             println("SKIP")
@@ -123,13 +124,24 @@ class CharacterCardImporterTest {
         val result = importer.import(CharacterCardImporter.Options(card = card))
 
         assertEquals("艾诺迪亚大陆", conversationDao.find(result.conversationId)?.title)
-        // 16 条全部导入，其中 7 条无关键词
+        // 16 条全部导入：8 条常驻（含 7 条空关键词常驻），因此“无法触发的无关键词普通条目”为 0。
         assertEquals(16, result.importedWorldbookCount)
-        assertEquals(7, result.keywordlessWorldbookCount)
+        assertEquals(8, result.constantWorldbookCount)
+        assertEquals(0, result.keywordlessWorldbookCount)
         val savedEntries = worldBookDao.all(result.conversationId)
         assertEquals(16, savedEntries.size)
         assertEquals(7, savedEntries.count { it.keywords.isBlank() })
-        // 帝国条目：keys "布里塔尼亚帝国|布里塔尼亚" 拆为两个关键词
+        assertEquals(8, savedEntries.count { it.constant })
+        // 验证 V3 insertion_order 升序被正确反转映射为降序 priority，保持事件块包裹顺序：
+        // 系统事件开始(110) -> 攻击事件(111) -> 系统事件结束(114) -> cot(140)
+        val eventStart = savedEntries.first { it.title == "系统事件开始" }
+        val attackEvent = savedEntries.first { it.title == "攻击事件" }
+        val eventEnd = savedEntries.first { it.title == "系统事件结束" }
+        val cotEntry = savedEntries.first { it.title == "cot" }
+        assertTrue(eventStart.priority > attackEvent.priority)
+        assertTrue(attackEvent.priority > eventEnd.priority)
+        assertTrue(eventEnd.priority > cotEntry.priority)
+        // 帝国条目：keys "布里塔尼亚帝国,布里塔尼亚"
         val empireEntry = savedEntries.first {
             it.keywords.split('\n').contains("布里塔尼亚帝国")
         }
@@ -139,6 +151,38 @@ class CharacterCardImporterTest {
         assertEquals("", conversationDao.find(result.conversationId)?.postHistoryPrompt)
         // 默认未开启剧情增强
         assertEquals(false, conversationDao.find(result.conversationId)?.storyEnhancement)
+    }
+
+    @Test
+    fun import_selasCardIfPresent_importsFirstMesAndConstantEntries() = runBlocking {
+        val file = listOf(
+            File("瑟拉斯大陆.png"),
+            File("../瑟拉斯大陆.png"),
+        ).firstOrNull { it.isFile }
+        if (file == null) {
+            println("SKIP")
+            return@runBlocking
+        }
+        val card = CharacterCardParser.parse(file.readBytes())
+
+        val result = importer.import(
+            CharacterCardImporter.Options(
+                card = card,
+                includeFirstMes = true,
+            ),
+        )
+
+        assertEquals("瑟拉斯大陆", conversationDao.find(result.conversationId)?.title)
+        assertEquals(17, result.importedWorldbookCount)
+        assertEquals(8, result.constantWorldbookCount)
+        assertEquals(0, result.keywordlessWorldbookCount)
+        val savedEntries = worldBookDao.all(result.conversationId)
+        assertEquals(8, savedEntries.count { it.constant })
+        // 勾选 includeFirstMes 后，first_mes 中的六步建卡引导应作为首条 AI 消息入库
+        val messages = messageDao.all(result.conversationId)
+        assertEquals(1, messages.size)
+        assertEquals("assistant", messages[0].role)
+        assertTrue(messages[0].content.contains("选择你的种族"))
     }
 
     @Test

@@ -49,8 +49,10 @@ internal object ConversationPreviewFormatter {
      */
     fun formatLastMessagePreview(content: String?, role: String?): String {
         if (content.isNullOrBlank()) return "暂无消息，点击开始对话"
-        val withoutStatus = StatusBlockParser.stripStatusBlocks(content)
-        val cleaned = markdownNoiseRegex.replace(withoutStatus, "")
+        val withoutAuxBlocks = StatusBlockParser.stripThinkingBlocks(
+            StatusBlockParser.stripStatusBlocks(content, listOf("Status")),
+        )
+        val cleaned = markdownNoiseRegex.replace(withoutAuxBlocks, "")
             .let { whitespaceRegex.replace(it, " ") }
             .trim()
         if (cleaned.isEmpty()) return "暂无消息，点击开始对话"

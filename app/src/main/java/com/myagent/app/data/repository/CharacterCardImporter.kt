@@ -38,6 +38,7 @@ class CharacterCardImporter(
      */
     data class Options(
         val card: CharacterCard,
+        val includeFirstMes: Boolean = false,
         val selectedGreetingIndexes: Set<Int> = emptySet(),
         val customOpening: String = "",
         val storyEnhancement: Boolean = false,
@@ -56,6 +57,7 @@ class CharacterCardImporter(
         val conversationId: Long,
         val importedWorldbookCount: Int,
         val keywordlessWorldbookCount: Int,
+        val constantWorldbookCount: Int = 0,
         val importedChatMessageCount: Int = 0,
     )
 
@@ -111,19 +113,33 @@ class CharacterCardImporter(
 
         var importedCount = 0
         var keywordlessCount = 0
+        var constantCount = 0
+        // 酒馆 V3 的 insertion_order 为升序（数值越小越靠前注入），而本应用 priority 为降序（数值越大越靠前）：
+        // 当卡片条目未显式声明 priority 而提供了 insertion_order 时，以基准值做反转映射，保持作者编排的块顺序。
+        val insertionOrderBase = book?.entries
+            ?.mapNotNull { it.insertionOrder }
+            ?.maxOrNull()
+            ?.coerceAtLeast(INSERTION_ORDER_BASE)
+            ?: INSERTION_ORDER_BASE
         book?.entries?.forEach { entry ->
             val keywords = splitKeywords(entry.keys, entry.secondaryKeys)
-            if (keywords.isEmpty()) {
-                // 没有关键词的条目也导入：关键词留空，由用户之后自行补充。
+            if (entry.constant) {
+                constantCount++
+            } else if (keywords.isEmpty()) {
+                // 非越过关键词扫描的普通条目且没有关键词：导入后需补充关键词或开启常驻才会触发。
                 keywordlessCount++
             }
+            val resolvedPriority = entry.priority
+                ?: entry.insertionOrder?.let { order -> insertionOrderBase - order }
+                ?: DEFAULT_ENTRY_PRIORITY
             worldbookRepository.save(
                 conversationId = conversationId,
                 title = entry.comment.trim().ifBlank { "条目 ${importedCount + 1}" },
                 keywords = keywords,
                 content = entry.content.replace("{{char}}", card.name),
-                priority = entry.priority ?: DEFAULT_ENTRY_PRIORITY,
+                priority = resolvedPriority,
                 enabled = entry.enabled,
+                constant = entry.constant,
             )
             importedCount++
         }
@@ -144,6 +160,9 @@ class CharacterCardImporter(
                 importedChatMessageCount++
             }
         } else {
+            if (options.includeFirstMes && card.firstMes.isNotBlank()) {
+                messageRepository.insertAssistant(conversationId, card.firstMes.replace("{{char}}", card.name))
+            }
             card.alternateGreetings.forEachIndexed { index, greeting ->
                 if (index in options.selectedGreetingIndexes) {
                     messageRepository.insertAssistant(conversationId, greeting.replace("{{char}}", card.name))
@@ -160,6 +179,7 @@ class CharacterCardImporter(
             conversationId = conversationId,
             importedWorldbookCount = importedCount,
             keywordlessWorldbookCount = keywordlessCount,
+            constantWorldbookCount = constantCount,
             importedChatMessageCount = importedChatMessageCount,
         )
     }
@@ -195,6 +215,9 @@ class CharacterCardImporter(
 
         /** 世界书条目的默认优先级。 */
         private const val DEFAULT_ENTRY_PRIORITY = 10
+
+        /** 酒馆 V3 insertion_order（升序）映射为本应用 priority（降序）时的最小反转基准值。 */
+        private const val INSERTION_ORDER_BASE = 1000
 
         /** 新会话默认的用户称呼。 */
         private const val DEFAULT_USER_NAME = "用户"

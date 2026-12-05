@@ -134,16 +134,37 @@ class WorldbookMatcherTest {
         )
     }
 
+    @Test
+    fun match_constantEntriesAlwaysInjectAndParticipateInRecursion() {
+        val entries = listOf(
+            entry(1, emptyList(), "常驻规则提到巨龙", priority = 20, constant = true),
+            entry(2, listOf("巨龙"), "巨龙吐息", priority = 10, constant = false),
+            entry(3, emptyList(), "普通无关键词", priority = 30, constant = false),
+        )
+        // 无任何关键词命中时，常驻条目命中，并在第 1 轮递归触发 id=2；普通无关键词 id=3 不触发。
+        assertEquals(
+            listOf(1L, 2L),
+            matchIds(input = "普通对话", entries = entries, maxDepth = 1),
+        )
+        // scanCount = 0（关闭关键词扫描）时，常驻条目依然生效，普通条目不生效。
+        assertEquals(
+            listOf(1L),
+            matchIds(input = "巨龙", entries = entries, scanCount = 0, maxDepth = 2),
+        )
+    }
+
     private fun entry(
         id: Long,
         keywords: List<String>,
         content: String,
         priority: Int = 0,
+        constant: Boolean = false,
     ): WorldbookMatcher.Entry = WorldbookMatcher.Entry(
         id = id,
         keywords = keywords,
         content = content,
         priority = priority,
+        constant = constant,
     )
 
     private fun matchIds(

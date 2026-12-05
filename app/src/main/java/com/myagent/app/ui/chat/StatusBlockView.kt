@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -91,7 +92,9 @@ internal fun ChatMessageContent(
     isStreamingBody: Boolean = false,
     enableMarkdown: Boolean = true,
 ) {
-    val blocks = remember(content) { StatusBlockParser.parse(content) }
+    val blocks = remember(content, isStreamingBody) {
+        StatusBlockParser.parse(content, streaming = isStreamingBody)
+    }
     val fontScale = LocalChatFontScale.current
     val baseBody = MaterialTheme.typography.bodyMedium
     val scaledBody = remember(baseBody, fontScale) {
@@ -146,6 +149,8 @@ internal fun ChatMessageContent(
                         )
                     }
                 }
+
+                is ChatContentBlock.Thinking -> ThinkingCollapseCard(block = block)
 
                 is ChatContentBlock.StatusPanel -> StatusPanelCard(panel = block)
             }
@@ -528,9 +533,85 @@ private fun StatusPanelCard(
     }
 }
 
-/** 流式更新状态栏时的呼吸圆点与轻提示。 */
+/**
+ * 思维链折叠卡片（`<thinking>` / `<think>`）：默认收起为单行摘要，点击可展开查看完整推理过程；
+ * 流式思考阶段显示呼吸指示点，避免大段后台算草纸直接刷屏。
+ */
 @Composable
-private fun PulsingStatusBadge(accentColor: Color) {
+private fun ThinkingCollapseCard(block: ChatContentBlock.Thinking) {
+    val chatPalette = LocalChatPalette.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val singleLinePreview = remember(block.text) {
+        block.text.replace('\n', ' ').trim()
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { expanded = !expanded },
+        shape = RoundedCornerShape(10.dp),
+        color = chatPalette.quoteBackground,
+        border = BorderStroke(0.6.dp, chatPalette.statusPanelBorder),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "思考过程",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (block.inProgress) {
+                    PulsingStatusBadge(
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        label = "思考中",
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                } else if (!expanded && singleLinePreview.isNotEmpty()) {
+                    Text(
+                        text = singleLinePreview,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+                Icon(
+                    imageVector = expandIcon(expanded),
+                    contentDescription = if (expanded) "收起思考过程" else "展开思考过程",
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (expanded && block.text.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = block.text,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        lineHeight = PanelBodyLineHeight,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** 流式更新状态栏或思维链时的呼吸圆点与轻提示。 */
+@Composable
+private fun PulsingStatusBadge(
+    accentColor: Color,
+    label: String = "更新中",
+) {
     val transition = rememberInfiniteTransition(label = "status_pulse")
     val pulseAlpha by transition.animateFloat(
         initialValue = 1f,
@@ -553,7 +634,7 @@ private fun PulsingStatusBadge(accentColor: Color) {
                 .background(accentColor),
         )
         Text(
-            text = "更新中",
+            text = label,
             style = MaterialTheme.typography.labelSmall,
             color = accentColor,
         )
@@ -608,20 +689,29 @@ private fun StatusSectionView(section: StatusSection) {
                     when (part) {
                         is StatusPart.Plain -> StatusPlainPart(text = part.text)
 
-                        is StatusPart.Code -> Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(chatPalette.inlineCodeBackground)
-                                .padding(8.dp),
-                        ) {
-                            Text(
-                                text = part.text,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    lineHeight = PanelBodyLineHeight,
-                                ),
-                                fontFamily = FontFamily.Monospace,
-                            )
+                        is StatusPart.Code -> {
+                            // 许多酒馆卡（如艾诺迪亚）把状态栏键值列表包在 ``` 围栏里，若识别到键值行则同样启用 HUD 排版。
+                            val parsedLines = remember(part.text) { StatusLineParser.parse(part.text) }
+                            val hasKeyValue = parsedLines.any { it is StatusEntryLine.KeyValue }
+                            if (hasKeyValue) {
+                                StatusPlainPart(text = part.text)
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(chatPalette.inlineCodeBackground)
+                                        .padding(8.dp),
+                                ) {
+                                    Text(
+                                        text = part.text,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            lineHeight = PanelBodyLineHeight,
+                                        ),
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

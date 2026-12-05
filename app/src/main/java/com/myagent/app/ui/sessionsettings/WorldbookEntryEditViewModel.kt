@@ -14,12 +14,6 @@ import kotlinx.coroutines.launch
 
 /**
  * 世界书条目编辑页的 ViewModel。
- *
- * [entryId] 小于等于 0 表示新建条目，此时 [entry] 始终为 null；
- * 编辑已有条目时在初始化阶段读取条目内容供表单回填。
- *
- * @param savedStateHandle 导航参数，必须包含会话 id，可选包含条目 id。
- * @param worldbookRepository 世界书仓库，默认使用 [AppGraph] 中的单例。
  */
 class WorldbookEntryEditViewModel(
     savedStateHandle: SavedStateHandle,
@@ -48,16 +42,6 @@ class WorldbookEntryEditViewModel(
 
     /**
      * 保存条目，保存成功后回调 [onSaved]。
-     *
-     * 关键词按换行或逗号拆分并去掉空白项；优先级无法解析为整数时按 0 处理。
-     * 标题会去掉首尾空白，正文保持原样。
-     *
-     * @param title 标题。
-     * @param keywordsText 关键词原始文本，支持换行或逗号分隔。
-     * @param content 正文。
-     * @param priorityText 优先级的文本输入，数字越大越靠前。
-     * @param enabled 是否启用。
-     * @param onSaved 保存成功后的回调，通常用于返回上一页。
      */
     fun save(
         title: String,
@@ -65,6 +49,7 @@ class WorldbookEntryEditViewModel(
         content: String,
         priorityText: String,
         enabled: Boolean,
+        constant: Boolean,
         onSaved: () -> Unit,
     ) {
         viewModelScope.launch {
@@ -80,6 +65,7 @@ class WorldbookEntryEditViewModel(
                 content = content,
                 priority = priority,
                 enabled = enabled,
+                constant = constant,
             )
             onSaved()
         }

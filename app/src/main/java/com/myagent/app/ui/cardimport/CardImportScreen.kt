@@ -116,13 +116,15 @@ fun CardImportScreen(onBack: () -> Unit, onImported: (Long) -> Unit) {
                 avatarBytes = avatarBytes,
                 promptPreview = vm.promptPreview,
                 totalWorldbookCount = vm.totalWorldbookCount,
+                constantWorldbookCount = vm.constantWorldbookCount,
                 keywordlessWorldbookCount = vm.keywordlessWorldbookCount,
                 importing = importing,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
-                onImport = { selectedIndexes, customOpening, storyEnhancement ->
+                onImport = { includeFirstMes, selectedIndexes, customOpening, storyEnhancement ->
                     vm.import(
+                        includeFirstMes = includeFirstMes,
                         selectedGreetingIndexes = selectedIndexes,
                         customOpening = customOpening,
                         storyEnhancement = storyEnhancement,
@@ -140,12 +142,16 @@ private fun CardImportContent(
     avatarBytes: ByteArray?,
     promptPreview: String,
     totalWorldbookCount: Int,
+    constantWorldbookCount: Int,
     keywordlessWorldbookCount: Int,
     importing: Boolean,
     modifier: Modifier = Modifier,
-    onImport: (Set<Int>, String, Boolean) -> Unit,
+    onImport: (Boolean, Set<Int>, String, Boolean) -> Unit,
 ) {
     val chatPalette = LocalChatPalette.current
+    val hasFirstMes = card.firstMes.isNotBlank()
+    // 卡片带有 first_mes 时默认勾选（若同时有备用开场白，用户可按需改选备用开场白并取消勾选默认开场白）。
+    var includeFirstMes by remember(card) { mutableStateOf(hasFirstMes) }
     var selectedGreetings by remember { mutableStateOf(emptySet<Int>()) }
     var customOpeningChecked by remember { mutableStateOf(false) }
     var customOpeningText by remember { mutableStateOf("") }
@@ -241,14 +247,19 @@ private fun CardImportContent(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = "世界书：共 $totalWorldbookCount 条",
+                    text = buildString {
+                        append("世界书：共 $totalWorldbookCount 条")
+                        if (constantWorldbookCount > 0) {
+                            append("（含常驻 $constantWorldbookCount 条）")
+                        }
+                    },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
                 if (keywordlessWorldbookCount > 0) {
                     Text(
-                        text = "注意：有 $keywordlessWorldbookCount 条没有关键词，导入后将暂时不会触发，" +
-                            "可在导入后的世界书中补充关键词",
+                        text = "注意：有 $keywordlessWorldbookCount 条普通条目没有关键词，导入后将暂时不会触发，" +
+                            "可在世界书中补充关键词或开启常驻",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -292,8 +303,8 @@ private fun CardImportContent(
             }
         }
 
-        // 4) 备用开场白多选（仅卡片提供备用开场白且未内嵌聊天记录时显示）
-        if (!hasChatLog && card.alternateGreetings.isNotEmpty()) {
+        // 4) 开场白选择（主开场白 first_mes + 备用开场白 alternate_greetings；未内嵌聊天记录时显示）
+        if (!hasChatLog && (hasFirstMes || card.alternateGreetings.isNotEmpty())) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -305,10 +316,42 @@ private fun CardImportContent(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "备用开场白（可多选，作为 AI 首条消息插入）",
+                        text = "开场白（勾选项将作为 AI 初始消息插入）",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
+                    if (hasFirstMes) {
+                        val cleanedFirstMes = remember(card.firstMes, card.name) {
+                            card.firstMes.replace("{{char}}", card.name).trim()
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { includeFirstMes = !includeFirstMes }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Checkbox(
+                                checked = includeFirstMes,
+                                onCheckedChange = { includeFirstMes = it },
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "默认开场白（${cleanedFirstMes.length} 字）",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    text = previewText(cleanedFirstMes, GREETING_PREVIEW_LENGTH),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                     card.alternateGreetings.forEachIndexed { index, greeting ->
                         val checked = index in selectedGreetings
                         Row(
@@ -337,7 +380,7 @@ private fun CardImportContent(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "开场白 ${index + 1}（${greeting.length} 字）",
+                                    text = "备用开场白 ${index + 1}（${greeting.length} 字）",
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                                 Text(
@@ -434,6 +477,7 @@ private fun CardImportContent(
         Button(
             onClick = {
                 onImport(
+                    includeFirstMes,
                     selectedGreetings,
                     if (customOpeningChecked) customOpeningText else "",
                     storyEnhancement,

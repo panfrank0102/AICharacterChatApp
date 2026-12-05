@@ -70,6 +70,7 @@ private const val MAX_KEYWORD_CHIPS = 8
 private enum class WorldbookFilter(val label: String) {
     ALL("全部"),
     ENABLED("已启用"),
+    CONSTANT("常驻"),
     DISABLED("未启用"),
     NO_KEYWORDS("无关键词"),
 }
@@ -95,8 +96,11 @@ fun WorldbookListScreen(
     var selectedFilter by rememberSaveable { mutableStateOf(WorldbookFilter.ALL) }
 
     val enabledCount = remember(entries) { entries.count { it.enabled } }
+    val constantCount = remember(entries) { entries.count { it.constant } }
     val disabledCount = entries.size - enabledCount
-    val keywordlessCount = remember(entries) { entries.count { parseKeywords(it.keywords).isEmpty() } }
+    val keywordlessCount = remember(entries) {
+        entries.count { !it.constant && parseKeywords(it.keywords).isEmpty() }
+    }
 
     val filteredEntries = remember(entries, searchQuery, selectedFilter) {
         val query = searchQuery.trim().lowercase()
@@ -104,8 +108,9 @@ fun WorldbookListScreen(
             val filterMatched = when (selectedFilter) {
                 WorldbookFilter.ALL -> true
                 WorldbookFilter.ENABLED -> entry.enabled
+                WorldbookFilter.CONSTANT -> entry.constant
                 WorldbookFilter.DISABLED -> !entry.enabled
-                WorldbookFilter.NO_KEYWORDS -> parseKeywords(entry.keywords).isEmpty()
+                WorldbookFilter.NO_KEYWORDS -> !entry.constant && parseKeywords(entry.keywords).isEmpty()
             }
             if (!filterMatched) return@filter false
             if (query.isEmpty()) return@filter true
@@ -123,8 +128,13 @@ fun WorldbookListScreen(
                         Column {
                             Text("世界书")
                             if (entries.isNotEmpty()) {
+                                val summary = if (constantCount > 0) {
+                                    "共 ${entries.size} 条 · 已启用 $enabledCount 条 · 常驻 $constantCount 条"
+                                } else {
+                                    "共 ${entries.size} 条 · 已启用 $enabledCount 条"
+                                }
                                 Text(
-                                    text = "共 ${entries.size} 条 · 已启用 $enabledCount 条",
+                                    text = summary,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -227,6 +237,7 @@ fun WorldbookListScreen(
                     val counts = mapOf(
                         WorldbookFilter.ALL to entries.size,
                         WorldbookFilter.ENABLED to enabledCount,
+                        WorldbookFilter.CONSTANT to constantCount,
                         WorldbookFilter.DISABLED to disabledCount,
                         WorldbookFilter.NO_KEYWORDS to keywordlessCount,
                     )
@@ -352,6 +363,21 @@ private fun WorldbookEntryCard(
                         .weight(1f)
                         .alpha(contentAlpha),
                 )
+                if (entry.constant) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier.alpha(contentAlpha),
+                    ) {
+                        Text(
+                            text = "常驻",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
                 Surface(
                     shape = RoundedCornerShape(6.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -373,17 +399,32 @@ private fun WorldbookEntryCard(
 
             // 关键词标签区
             if (keywords.isEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
-                    modifier = Modifier.alpha(contentAlpha),
-                ) {
-                    Text(
-                        text = "未设置关键词（暂不触发）",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
+                if (entry.constant) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                        modifier = Modifier.alpha(contentAlpha),
+                    ) {
+                        Text(
+                            text = "每轮常驻注入（无需关键词）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.alpha(contentAlpha),
+                    ) {
+                        Text(
+                            text = "未设置关键词（暂不触发）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
                 }
             } else {
                 val visibleKeywords = keywords.take(MAX_KEYWORD_CHIPS)

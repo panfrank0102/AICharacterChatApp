@@ -70,6 +70,7 @@ class CharacterCardExportRepository(
                     content = entry.content,
                     priority = entry.priority,
                     enabled = entry.enabled,
+                    constant = entry.constant,
                 )
             },
             messages = if (includeChat) {

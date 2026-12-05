@@ -48,4 +48,13 @@ class StatusLineParserTest {
         assertEquals("2026/05/12", entry.value)
         assertNull(entry.progress)
     }
+
+    @Test
+    fun parse_extractsAsciiBlockBarProgress() {
+        val lines = StatusLineParser.parse("❤生命值: 【▓▓▓▓░░░░░░】 4-10")
+
+        val entry = lines.single() as StatusEntryLine.KeyValue
+        assertEquals("❤生命值", entry.label)
+        assertEquals(0.4f, entry.progress ?: -1f, 0.001f)
+    }
 }

@@ -1220,6 +1220,70 @@ class ChatRepositoryTest {
     }
 
     @Test
+    fun sendMessage_constantWorldbookInjectsAndThinkingStrippedFromScanAndSummary() = runBlocking {
+        seedConversation(storyEnhancement = true, storyRounds = 2)
+        seedPreset()
+        messageDao.seed(conversationId = CONVERSATION_ID, role = "user", content = "出发")
+        messageDao.seed(
+            conversationId = CONVERSATION_ID,
+            role = "assistant",
+            content = "<thinking>推理中提到了禁咒</thinking>\n普通的正文叙述。\n```<Status>\n[位置]\n地点: 迷雾森林\n```</Status>",
+            summary = "出发叙述",
+        )
+        // 常驻无关键词条目（如艾诺迪亚的系统规则）：应每轮自动注入
+        worldBookDao.seed(
+            conversationId = CONVERSATION_ID,
+            title = "常驻系统规则",
+            keywords = "",
+            content = "常驻系统规则正文",
+            priority = 50,
+            enabled = true,
+            constant = true,
+        )
+        // 仅在 <thinking> 或 <Status> 中出现的词：不应触发世界书
+        worldBookDao.seed(
+            conversationId = CONVERSATION_ID,
+            title = "禁咒条目",
+            keywords = "禁咒",
+            content = "禁咒条目正文",
+            priority = 10,
+            enabled = true,
+        )
+        worldBookDao.seed(
+            conversationId = CONVERSATION_ID,
+            title = "森林条目",
+            keywords = "迷雾森林",
+            content = "迷雾森林条目正文",
+            priority = 10,
+            enabled = true,
+        )
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("<thinking>本轮思考</thinking>\n本轮实际故事正文"))
+            enqueueComplete("本轮总结")
+        }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "继续前进").toList()
+
+        val chatRequest = api.requests.single()
+        assertTrue(
+            "常驻世界书无需关键词也应自动注入",
+            chatRequest.messages.any { it.content == "常驻系统规则正文" },
+        )
+        assertFalse(
+            "<thinking> 中的关键词不应触发世界书",
+            chatRequest.messages.any { it.content == "禁咒条目正文" },
+        )
+        assertFalse(
+            "<Status> 中的关键词不应触发世界书",
+            chatRequest.messages.any { it.content == "迷雾森林条目正文" },
+        )
+
+        val summaryRequest = api.completeRequests.single()
+        val summaryUserMsg = summaryRequest.messages.last().content
+        assertEquals("送去生成剧情总结的文本应剔除 <thinking> 块", "本轮实际故事正文", summaryUserMsg)
+    }
+
+    @Test
     fun sendMessage_storySummaryEffort_usesNoneWhenPresetHasEffort() = runBlocking {
         seedConversation(storyEnhancement = true)
         seedPreset(reasoningEffort = "high")
@@ -1690,6 +1754,7 @@ private class FakeWorldBookDao : WorldBookDao {
         content: String,
         priority: Int,
         enabled: Boolean,
+        constant: Boolean = false,
     ) {
         items.add(
             WorldBookEntryEntity(
@@ -1700,6 +1765,7 @@ private class FakeWorldBookDao : WorldBookDao {
                 content = content,
                 priority = priority,
                 enabled = enabled,
+                constant = constant,
             ),
         )
     }

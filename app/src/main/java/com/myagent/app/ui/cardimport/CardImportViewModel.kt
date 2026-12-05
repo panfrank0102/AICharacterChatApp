@@ -17,9 +17,6 @@ import kotlinx.coroutines.withContext
  *
  * 读取 [ImportState] 中暂存的角色卡与 PNG 头像字节，对外提供提示词预览、世界书统计与导入执行能力。
  * 仓库默认取自 [AppGraph]，因此界面层可直接用无参 `viewModel()` 创建，测试时可注入假实现。
- *
- * @param importer 角色卡导入器，默认使用 [AppGraph] 中的单例
- * @param avatarSaver 把 PNG 字节压缩保存到本地并返回路径的函数（默认使用 [AvatarStorage.saveFromBytes]）
  */
 class CardImportViewModel(
     private val importer: CharacterCardImporter = AppGraph.characterCardImporter,
@@ -36,10 +33,14 @@ class CardImportViewModel(
     val promptPreview: String
         get() = card.value?.let { currentCard -> CharacterCardImporter.buildSystemPrompt(currentCard) }.orEmpty()
 
-    /** 世界书中没有关键词的条目数（这些条目也会导入，补充关键词后才会触发）。 */
+    /** 常驻注入（`constant = true`）的世界书条目数。 */
+    val constantWorldbookCount: Int
+        get() = card.value?.worldBook?.entries?.count { it.constant } ?: 0
+
+    /** 非「常驻」且没有关键词的条目数（导入后需补充关键词或开启常驻才会触发）。 */
     val keywordlessWorldbookCount: Int
         get() = card.value?.worldBook?.entries?.count { entry ->
-            CharacterCardImporter.splitKeywords(entry.keys, entry.secondaryKeys).isEmpty()
+            !entry.constant && CharacterCardImporter.splitKeywords(entry.keys, entry.secondaryKeys).isEmpty()
         } ?: 0
 
     /** 世界书条目总数。 */
@@ -54,11 +55,9 @@ class CardImportViewModel(
 
     /**
      * 执行导入。
-     *
-     * 若暂存了 PNG 头像字节，先在 IO 线程压缩落盘，再把路径写入新建会话；
-     * 导入成功后清空 [ImportState] 中的暂存状态。
      */
     fun import(
+        includeFirstMes: Boolean,
         selectedGreetingIndexes: Set<Int>,
         customOpening: String,
         storyEnhancement: Boolean,
@@ -78,6 +77,7 @@ class CardImportViewModel(
                 val result = importer.import(
                     CharacterCardImporter.Options(
                         card = currentCard,
+                        includeFirstMes = includeFirstMes,
                         selectedGreetingIndexes = selectedGreetingIndexes,
                         customOpening = customOpening,
                         storyEnhancement = storyEnhancement,
