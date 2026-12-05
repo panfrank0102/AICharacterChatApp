@@ -1157,6 +1157,69 @@ class ChatRepositoryTest {
     }
 
     @Test
+    fun sendMessage_worldbookScan_ignoresStatusBlocksAndExtraStripTags() = runBlocking {
+        seedConversation(
+            storyEnhancement = true,
+            storyRounds = 2,
+            statusStripTags = "status",
+        )
+        seedPreset()
+        messageDao.seed(conversationId = CONVERSATION_ID, role = "user", content = "进入房间")
+        messageDao.seed(
+            conversationId = CONVERSATION_ID,
+            role = "assistant",
+            content = "桌上放着一盏油灯。\n" +
+                "<StatusBlock><details><summary>背包</summary>装备：圣剑</details></StatusBlock>\n" +
+                "<status>地点：王都</status>",
+            summary = "看到油灯",
+        )
+        worldBookDao.seed(
+            conversationId = CONVERSATION_ID,
+            title = "油灯条目",
+            keywords = "油灯",
+            content = "油灯条目正文",
+            priority = 5,
+            enabled = true,
+        )
+        worldBookDao.seed(
+            conversationId = CONVERSATION_ID,
+            title = "圣剑条目",
+            keywords = "圣剑",
+            content = "圣剑条目正文",
+            priority = 5,
+            enabled = true,
+        )
+        worldBookDao.seed(
+            conversationId = CONVERSATION_ID,
+            title = "王都条目",
+            keywords = "王都",
+            content = "王都条目正文",
+            priority = 5,
+            enabled = true,
+        )
+        val api = FakeChatApi().apply {
+            enqueue(chunks = listOf("新答"))
+            enqueueComplete("新答总结")
+        }
+
+        repository(api = api).sendMessage(CONVERSATION_ID, "环顾四周").toList()
+
+        val request = api.requests.single()
+        assertTrue(
+            "正文中的关键词应命中世界书",
+            request.messages.any { it.content == "油灯条目正文" },
+        )
+        assertFalse(
+            "StatusBlock 中的关键词不应触发世界书",
+            request.messages.any { it.content == "圣剑条目正文" },
+        )
+        assertFalse(
+            "额外剔除标签中的关键词不应触发世界书",
+            request.messages.any { it.content == "王都条目正文" },
+        )
+    }
+
+    @Test
     fun sendMessage_storySummaryEffort_usesNoneWhenPresetHasEffort() = runBlocking {
         seedConversation(storyEnhancement = true)
         seedPreset(reasoningEffort = "high")

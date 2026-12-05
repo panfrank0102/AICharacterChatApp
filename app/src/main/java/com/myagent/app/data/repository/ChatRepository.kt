@@ -179,10 +179,13 @@ class ChatRepository(
         )
 
         // 世界书扫描文本：剧情增强时 = 窗口内最近原文（不扫描前情提要与超窗历史）；否则 = 最近 scanCount 条原文。
+        // 扫描前剔除状态栏标记（StatusBlock 及额外配置的剔除标签），避免状态栏常驻词每轮反复触发世界书。
+        val stripTags = StatusBlockParser.parseTagNames(conversation.statusStripTags)
         val scanTexts = if (conversation.storyEnhancement) {
-            storyContext.window.map { it.content }
+            storyContext.window.map { StatusBlockParser.stripStatusBlocks(it.content, stripTags) }
         } else {
-            historyBefore.takeLast(conversation.scanCount).map { it.content }
+            historyBefore.takeLast(conversation.scanCount)
+                .map { StatusBlockParser.stripStatusBlocks(it.content, stripTags) }
         }
 
         // 世界书匹配：启用条目 → 领域匹配（含递归与优先级排序）。
@@ -293,7 +296,6 @@ class ChatRepository(
         }
 
         // 状态栏优化：第一阶段——正文流式（剔除状态栏标记，含用户配置的额外标签）。
-        val stripTags = StatusBlockParser.parseTagNames(conversation.statusStripTags)
         val statusTemplate = StatusTemplate.parse(conversation.statusTemplate)
         val bodyInstruction = StatusBarInstructions
             .resolveBodyInstruction(conversation.statusBodyInstruction, stripTags)
