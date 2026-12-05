@@ -1,5 +1,10 @@
 package com.myagent.app.ui.navigation
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -18,17 +23,47 @@ import com.myagent.app.ui.settings.PresetEditScreen
 import com.myagent.app.ui.settings.PresetListScreen
 import com.myagent.app.ui.settings.PromptEditScreen
 
+private const val NAV_ANIM_DURATION_MS = 240
+
 /**
- * 应用导航图：注册全部页面路由与页面间的跳转回调。
+ * 应用导航图：注册全部页面路由、页面间的跳转回调与轻快的横向推入/淡入淡出转场动画。
  */
 @Composable
 fun AICharacterChatNavHost() {
     val navController = rememberNavController()
-    NavHost(navController = navController, startDestination = Routes.CONVERSATION_LIST) {
+    NavHost(
+        navController = navController,
+        startDestination = Routes.CONVERSATION_LIST,
+        enterTransition = {
+            slideInHorizontally(
+                initialOffsetX = { fullWidth -> fullWidth / 5 },
+                animationSpec = tween(NAV_ANIM_DURATION_MS),
+            ) + fadeIn(animationSpec = tween(NAV_ANIM_DURATION_MS))
+        },
+        exitTransition = {
+            slideOutHorizontally(
+                targetOffsetX = { fullWidth -> -fullWidth / 8 },
+                animationSpec = tween(NAV_ANIM_DURATION_MS),
+            ) + fadeOut(animationSpec = tween(NAV_ANIM_DURATION_MS))
+        },
+        popEnterTransition = {
+            slideInHorizontally(
+                initialOffsetX = { fullWidth -> -fullWidth / 8 },
+                animationSpec = tween(NAV_ANIM_DURATION_MS),
+            ) + fadeIn(animationSpec = tween(NAV_ANIM_DURATION_MS))
+        },
+        popExitTransition = {
+            slideOutHorizontally(
+                targetOffsetX = { fullWidth -> fullWidth / 5 },
+                animationSpec = tween(NAV_ANIM_DURATION_MS),
+            ) + fadeOut(animationSpec = tween(NAV_ANIM_DURATION_MS))
+        },
+    ) {
 
         composable(Routes.CONVERSATION_LIST) {
             ConversationListScreen(
                 onOpenChat = { id -> navController.navigate(Routes.chat(id)) },
+                onOpenSessionSettings = { id -> navController.navigate(Routes.sessionSettings(id)) },
                 onOpenSettings = { navController.navigate(Routes.GLOBAL_SETTINGS) },
                 onImportCard = { navController.navigate(Routes.CARD_IMPORT) },
             )

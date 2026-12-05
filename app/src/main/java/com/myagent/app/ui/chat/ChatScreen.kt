@@ -92,6 +92,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.myagent.app.data.db.entity.MessageEntity
 import com.myagent.app.domain.chat.WorldbookTitles
+import com.myagent.app.ui.common.CharacterAvatar
 import com.myagent.app.ui.theme.LocalChatPalette
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -183,24 +184,35 @@ fun ChatScreen(
     }
 
     val titleText = conversation?.title?.ifBlank { "新会话" } ?: "聊天"
+    val avatarPath = conversation?.avatarPath.orEmpty()
 
     Scaffold(
         topBar = {
             Column {
                 TopAppBar(
                     title = {
-                        Column {
-                            Text(
-                                text = titleText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CharacterAvatar(
+                                name = titleText,
+                                avatarPath = avatarPath,
+                                size = 34.dp,
                             )
-                            if (conversation?.storyEnhancement == true) {
+                            Column {
                                 Text(
-                                    text = "剧情增强模式",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    text = titleText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
+                                if (conversation?.storyEnhancement == true) {
+                                    Text(
+                                        text = "剧情增强模式",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
                             }
                         }
                     },
@@ -254,6 +266,7 @@ fun ChatScreen(
                         item(key = STREAMING_ITEM_KEY) {
                             AssistantMessageCard(
                                 characterName = titleText,
+                                avatarPath = avatarPath,
                                 content = streamingText,
                                 streamingStatusText = statusStreamText,
                                 isStreaming = true,
@@ -293,6 +306,7 @@ fun ChatScreen(
                             }
                             AssistantMessageCard(
                                 characterName = titleText,
+                                avatarPath = avatarPath,
                                 content = message.content,
                                 summary = message.summary,
                                 branches = message.branches,
@@ -540,6 +554,7 @@ private fun UserMessageBubble(
 @Composable
 private fun AssistantMessageCard(
     characterName: String,
+    avatarPath: String,
     content: String,
     isStreaming: Boolean,
     isLatestAssistant: Boolean,
@@ -587,17 +602,16 @@ private fun AssistantMessageCard(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // 轻量化卡片头：角色名 + 生成状态
+                // 轻量化卡片头：角色头像 + 名称 + 生成状态
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
+                    CharacterAvatar(
+                        name = characterName,
+                        avatarPath = avatarPath,
+                        size = 24.dp,
                     )
                     Text(
                         text = characterName,

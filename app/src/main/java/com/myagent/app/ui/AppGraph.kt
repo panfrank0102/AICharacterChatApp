@@ -2,6 +2,7 @@ package com.myagent.app.ui
 
 import com.myagent.app.data.db.AppDatabase
 import com.myagent.app.data.prefs.ApiKeyCrypto
+import com.myagent.app.data.storage.AvatarStorage
 import com.myagent.app.data.repository.ChatRepository
 import com.myagent.app.data.repository.CharacterCardExportRepository
 import com.myagent.app.data.repository.CharacterCardImporter
@@ -31,7 +32,12 @@ object AppGraph {
     val presetRepository: PresetRepository by lazy { PresetRepository(db.presetDao()) }
 
     /** 会话仓库。 */
-    val conversationRepository: ConversationRepository by lazy { ConversationRepository(db.conversationDao()) }
+    val conversationRepository: ConversationRepository by lazy {
+        ConversationRepository(
+            dao = db.conversationDao(),
+            onDeleteAvatar = AvatarStorage::delete,
+        )
+    }
 
     /** 消息仓库。 */
     val messageRepository: MessageRepository by lazy { MessageRepository(db.messageDao()) }

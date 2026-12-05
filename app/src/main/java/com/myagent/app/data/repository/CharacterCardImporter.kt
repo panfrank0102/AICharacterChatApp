@@ -41,6 +41,7 @@ class CharacterCardImporter(
         val selectedGreetingIndexes: Set<Int> = emptySet(),
         val customOpening: String = "",
         val storyEnhancement: Boolean = false,
+        val avatarPath: String = "",
     )
 
     /**
@@ -105,6 +106,7 @@ class CharacterCardImporter(
             statusTemplate = StatusTemplate.parse(settings?.statusTemplate.orEmpty())?.toJson().orEmpty(),
             statusStripTags = StatusBlockParser.parseTagNames(settings?.statusStripTags.orEmpty())
                 .joinToString(", "),
+            avatarPath = options.avatarPath,
         )
 
         var importedCount = 0

@@ -2,28 +2,23 @@ package com.myagent.app.ui.sessionsettings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -46,8 +41,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.createSavedStateHandle
@@ -56,6 +49,9 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.myagent.app.domain.StatusBarInstructions
 import com.myagent.app.domain.statusbar.StatusTemplate
+import com.myagent.app.ui.common.PresetDropdownField
+import com.myagent.app.ui.common.SettingsNavRow
+import com.myagent.app.ui.common.SettingsSectionCard
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -72,18 +68,9 @@ private const val DEFAULT_STORY_ROUNDS = 2
 private const val SCAN_COUNT_MAX_LENGTH = 3
 
 /**
- * 会话设置页。
+ * 会话设置页：采用分组卡片布局，涵盖模型预设、人设与提示词、世界书配置、状态栏优化、剧情增强与导出。
  *
- * 展示并编辑当前会话的模型预设、前置/后置提示词入口、世界书入口、世界书扫描条数与递归深度、
- * 状态栏优化开关；修改会即时写回数据库，从下一条消息起生效。
- *
- * @param onBack 返回上一页。
- * @param onOpenPromptEdit 打开（前置）提示词编辑页，参数为会话 id。
- * @param onOpenPostHistoryEdit 打开后置提示词编辑页，参数为会话 id。
- * @param onOpenWorldbook 打开当前会话的世界书列表页。
- * @param onOpenStatusBodyInstruction 打开状态栏优化·正文指令编辑页，参数为会话 id。
- * @param onOpenStatusBarInstruction 打开状态栏优化·状态栏指令编辑页，参数为会话 id。
- * @param onOpenStatusTemplate 打开自定义状态栏编辑页，参数为会话 id。
+ * 所有修改即时写回数据库，从下一条消息起生效。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -110,6 +97,7 @@ fun SessionSettingsScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingExport by remember { mutableStateOf<SessionSettingsViewModel.ExportRequest?>(null) }
+
     // 导出走系统"另存为"面板：用户自行选择保存位置后写入 JSON 文本。
     val createDocumentLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
@@ -141,15 +129,10 @@ fun SessionSettingsScreen(
         vm.clearExportError()
     }
 
-    var presetMenuExpanded by remember { mutableStateOf(false) }
     val selectedPresetName = presets.firstOrNull { preset -> preset.id == conversation?.presetId }?.name
         ?: "继承默认设置"
-
-    // 状态栏/剧情总结请求的独立预设选择（null = 跟随主预设）。
-    var statusPresetMenuExpanded by remember { mutableStateOf(false) }
     val statusPresetName = presets.firstOrNull { preset -> preset.id == conversation?.statusPresetId }?.name
         ?: "跟随主预设"
-    var storyPresetMenuExpanded by remember { mutableStateOf(false) }
     val storyPresetName = presets.firstOrNull { preset -> preset.id == conversation?.storyPresetId }?.name
         ?: "跟随主预设"
 
@@ -178,13 +161,13 @@ fun SessionSettingsScreen(
         vm.setUserName(userNameText)
     }
 
-    // 自定义状态栏：摘要文案与正文剔除标签输入。
     val statusTemplate = remember(conversation?.statusTemplate) {
         StatusTemplate.parse(conversation?.statusTemplate.orEmpty())
     }
     val statusTemplateSummary = statusTemplate?.let { template ->
         "已定义 ${template.sections.size} 个分区、${template.fieldCount} 个字段"
     } ?: "未定义（使用默认或文本指令）"
+
     var stripTagsText by rememberSaveable { mutableStateOf("") }
     var stripTagsFocused by remember { mutableStateOf(false) }
     LaunchedEffect(conversation?.statusStripTags) {
@@ -208,14 +191,20 @@ fun SessionSettingsScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("会话设置") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "返回")
-                    }
-                },
-            )
+            Column {
+                TopAppBar(
+                    title = { Text("会话设置") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                )
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                )
+            }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
@@ -224,440 +213,361 @@ fun SessionSettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text("模型预设", style = MaterialTheme.typography.titleSmall)
-            Spacer(Modifier.height(8.dp))
-            Box(modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                    onClick = { presetMenuExpanded = true },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = selectedPresetName,
-                        modifier = Modifier.weight(1f),
-                        textAlign = TextAlign.Start,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                DropdownMenu(
-                    expanded = presetMenuExpanded,
-                    onDismissRequest = { presetMenuExpanded = false },
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("继承默认设置") },
-                        onClick = {
-                            presetMenuExpanded = false
-                            vm.setPreset(null)
-                        },
-                    )
-                    presets.forEach { preset ->
-                        DropdownMenuItem(
-                            text = { Text(preset.name) },
-                            onClick = {
-                                presetMenuExpanded = false
-                                vm.setPreset(preset.id)
-                            },
-                        )
-                    }
-                }
+            // 1) 模型预设
+            SettingsSectionCard(title = "模型预设") {
+                PresetDropdownField(
+                    selectedName = selectedPresetName,
+                    defaultLabel = "继承默认设置",
+                    presets = presets,
+                    onSelect = vm::setPreset,
+                )
             }
 
-            Spacer(Modifier.height(8.dp))
-            HorizontalDivider()
-            SettingsEntryRow(
-                title = "前置提示词",
-                subtitle = truncate(
-                    text = conversation?.systemPrompt.orEmpty().ifBlank { "未设置" },
-                    maxLength = 30,
-                ),
-                onClick = { onOpenPromptEdit(vm.conversationId) },
-            )
-            SettingsEntryRow(
-                title = "后置提示词",
-                subtitle = truncate(
-                    text = conversation?.postHistoryPrompt.orEmpty().ifBlank { "未设置（插在对话历史之后）" },
-                    maxLength = 30,
-                ),
-                onClick = { onOpenPostHistoryEdit(vm.conversationId) },
-            )
-            SettingsEntryRow(
-                title = "世界书",
-                subtitle = "管理本会话的世界书条目",
-                onClick = onOpenWorldbook,
-            )
-            HorizontalDivider()
-            Spacer(Modifier.height(12.dp))
-
-            // 状态栏优化
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("状态栏优化", style = MaterialTheme.typography.titleSmall)
+            // 2) 人设与提示词
+            SettingsSectionCard(title = "人设与提示词") {
+                SettingsNavRow(
+                    title = "前置提示词",
+                    subtitle = truncate(
+                        text = conversation?.systemPrompt.orEmpty().ifBlank { "未设置" },
+                        maxLength = 32,
+                    ),
+                    onClick = { onOpenPromptEdit(vm.conversationId) },
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsNavRow(
+                    title = "后置提示词",
+                    subtitle = truncate(
+                        text = conversation?.postHistoryPrompt.orEmpty().ifBlank { "未设置（插在对话历史之后）" },
+                        maxLength = 32,
+                    ),
+                    onClick = { onOpenPostHistoryEdit(vm.conversationId) },
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("用户称呼（{{user}}）", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = "开启后：正文与状态栏分两次请求分别流式生成，" +
-                            "状态栏在正文完成后以面板形式填入气泡",
+                        text = "发送消息时，提示词与聊天记录中的 {{user}} 会被替换为这里的称呼",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                Switch(
-                    checked = conversation?.statusBarOptimization == true,
-                    onCheckedChange = { vm.setStatusBarOptimization(it) },
-                )
-            }
-            if (conversation?.statusBarOptimization == true) {
-                SettingsEntryRow(
-                    title = "自定义状态栏",
-                    subtitle = statusTemplateSummary,
-                    onClick = { onOpenStatusTemplate(vm.conversationId) },
-                )
-                SettingsEntryRow(
-                    title = "正文指令",
-                    subtitle = truncate(
-                        text = resolveStatusBodyInstruction(
-                            conversation?.statusBodyInstruction.orEmpty(),
-                        ).ifBlank { "（使用默认指令）" },
-                        maxLength = 30,
-                    ),
-                    onClick = { onOpenStatusBodyInstruction(vm.conversationId) },
-                )
-                SettingsEntryRow(
-                    title = "状态栏指令",
-                    subtitle = if (statusTemplate != null) {
-                        "已启用自定义状态栏，此处内容仅作补充要求"
-                    } else {
-                        truncate(
-                            text = resolveStatusBarInstruction(
-                                conversation?.statusBarInstruction.orEmpty(),
-                            ).ifBlank { "（使用默认指令）" },
-                            maxLength = 30,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = userNameText,
+                            onValueChange = { input -> userNameText = input.take(30) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .onFocusChanged { focusState ->
+                                    if (userNameFieldFocused && !focusState.isFocused) {
+                                        commitUserName()
+                                    }
+                                    userNameFieldFocused = focusState.isFocused
+                                },
+                            singleLine = true,
+                            placeholder = { Text("用户") },
                         )
-                    },
-                    onClick = { onOpenStatusBarInstruction(vm.conversationId) },
-                )
-                Spacer(Modifier.height(4.dp))
-                Text("正文剔除标签", style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "模型若仍在正文里输出这些标签（如角色卡自带的 status），整块内容会被剔除，" +
-                        "不显示在聊天里。多个用逗号分隔，不区分大小写；StatusBlock 始终会被剔除",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = stripTagsText,
-                        onValueChange = { input -> stripTagsText = input.take(120) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .onFocusChanged { focusState ->
-                                if (stripTagsFocused && !focusState.isFocused) {
-                                    commitStripTags()
-                                }
-                                stripTagsFocused = focusState.isFocused
-                            },
-                        singleLine = true,
-                        placeholder = { Text("如：status, 状态") },
-                    )
-                    TextButton(onClick = commitStripTags) {
-                        Text("保存")
+                        TextButton(onClick = commitUserName) {
+                            Text("保存")
+                        }
                     }
                 }
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("状态栏请求强制不思考", style = MaterialTheme.typography.titleSmall)
+            }
+
+            // 3) 世界书配置
+            SettingsSectionCard(title = "世界书") {
+                SettingsNavRow(
+                    title = "世界书条目",
+                    subtitle = "查看、搜索与编辑本会话的世界书条目",
+                    onClick = onOpenWorldbook,
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("世界书扫描条数", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = "参与关键词扫描的历史消息条数，0 表示关闭扫描",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = scanText,
+                            onValueChange = { input ->
+                                scanText = input.filter { char -> char.isDigit() }.take(SCAN_COUNT_MAX_LENGTH)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .onFocusChanged { focusState ->
+                                    if (scanFieldFocused && !focusState.isFocused) {
+                                        commitScanCount()
+                                    }
+                                    scanFieldFocused = focusState.isFocused
+                                },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            label = { Text("0 ~ 200") },
+                        )
+                        TextButton(onClick = commitScanCount) {
+                            Text("保存")
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("世界书递归深度", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "开启后状态栏请求使用\"不思考\"（预设未设置思考强度时不生效）",
+                            text = "${depthValue.roundToInt()} 层",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Text(
+                        text = "命中的条目正文继续参与匹配的层数，0 表示不递归",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Slider(
+                        value = depthValue,
+                        onValueChange = { value -> draggingDepth = value },
+                        valueRange = 0f..5f,
+                        steps = 4,
+                        onValueChangeFinished = {
+                            val current = draggingDepth
+                                ?: (conversation?.recursionDepth ?: DEFAULT_RECURSION_DEPTH).toFloat()
+                            val rounded = current.roundToInt().coerceIn(0, 5)
+                            draggingDepth = null
+                            vm.setRecursionDepth(rounded)
+                        },
+                    )
+                }
+            }
+
+            // 4) 状态栏优化（关闭时子项平滑折叠）
+            val statusBarEnabled = conversation?.statusBarOptimization == true
+            SettingsSectionCard(title = "状态栏优化") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("独立请求生成状态栏", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "开启后：正文与状态栏分两次请求分别流式生成，状态栏在正文完成后填入卡片",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Switch(
-                        checked = conversation?.statusForceNoThinking == true,
-                        onCheckedChange = { vm.setStatusForceNoThinking(it) },
+                        checked = statusBarEnabled,
+                        onCheckedChange = vm::setStatusBarOptimization,
                     )
                 }
-                Spacer(Modifier.height(8.dp))
-                Text("状态栏请求模型", style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "状态栏请求可选用其他预设（使用该预设的 API 与模型），默认跟随主预设",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(6.dp))
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = { statusPresetMenuExpanded = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = statusPresetName,
-                            modifier = Modifier.weight(1f),
-                            textAlign = TextAlign.Start,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+
+                AnimatedVisibility(visible = statusBarEnabled) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsNavRow(
+                            title = "自定义状态栏",
+                            subtitle = statusTemplateSummary,
+                            onClick = { onOpenStatusTemplate(vm.conversationId) },
                         )
-                    }
-                    DropdownMenu(
-                        expanded = statusPresetMenuExpanded,
-                        onDismissRequest = { statusPresetMenuExpanded = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("跟随主预设") },
-                            onClick = {
-                                statusPresetMenuExpanded = false
-                                vm.setStatusPreset(null)
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsNavRow(
+                            title = "正文指令",
+                            subtitle = truncate(
+                                text = resolveStatusBodyInstruction(
+                                    conversation?.statusBodyInstruction.orEmpty(),
+                                ).ifBlank { "（使用默认指令）" },
+                                maxLength = 32,
+                            ),
+                            onClick = { onOpenStatusBodyInstruction(vm.conversationId) },
+                        )
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsNavRow(
+                            title = "状态栏指令",
+                            subtitle = if (statusTemplate != null) {
+                                "已启用自定义状态栏，此处内容仅作补充要求"
+                            } else {
+                                truncate(
+                                    text = resolveStatusBarInstruction(
+                                        conversation?.statusBarInstruction.orEmpty(),
+                                    ).ifBlank { "（使用默认指令）" },
+                                    maxLength = 32,
+                                )
                             },
+                            onClick = { onOpenStatusBarInstruction(vm.conversationId) },
                         )
-                        presets.forEach { preset ->
-                            DropdownMenuItem(
-                                text = { Text(preset.name) },
-                                onClick = {
-                                    statusPresetMenuExpanded = false
-                                    vm.setStatusPreset(preset.id)
-                                },
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("正文剔除标签", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "模型若仍在正文输出这些标签（如 status），整块内容会被剔除；多个用逗号分隔，StatusBlock 始终剔除",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = stripTagsText,
+                                    onValueChange = { input -> stripTagsText = input.take(120) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .onFocusChanged { focusState ->
+                                            if (stripTagsFocused && !focusState.isFocused) {
+                                                commitStripTags()
+                                            }
+                                            stripTagsFocused = focusState.isFocused
+                                        },
+                                    singleLine = true,
+                                    placeholder = { Text("如：status, 状态") },
+                                )
+                                TextButton(onClick = commitStripTags) {
+                                    Text("保存")
+                                }
+                            }
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("状态栏请求强制不思考", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = "开启后状态栏请求使用\"不思考\"（预设未设置思考强度时不生效）",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = conversation?.statusForceNoThinking == true,
+                                onCheckedChange = vm::setStatusForceNoThinking,
+                            )
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("状态栏请求模型", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "可选用其他预设（使用该预设的 API 与模型），默认跟随主预设",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            PresetDropdownField(
+                                selectedName = statusPresetName,
+                                defaultLabel = "跟随主预设",
+                                presets = presets,
+                                onSelect = vm::setStatusPreset,
                             )
                         }
                     }
                 }
-                HorizontalDivider()
             }
-            Spacer(Modifier.height(12.dp))
 
-            // 剧情增强（仅开启剧情增强的会话显示；开关本身创建后不可更改）。
+            // 5) 剧情增强（仅开启剧情增强的会话显示）
             if (conversation?.storyEnhancement == true) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("剧情分支选择", style = MaterialTheme.typography.titleSmall)
+                SettingsSectionCard(title = "剧情增强") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("剧情分支选择", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "开启后每轮剧情总结附带四个备选剧情选项",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = conversation?.storyBranches == true,
+                            onCheckedChange = vm::setStoryBranches,
+                        )
+                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("发送对话轮次", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "开启后每轮剧情总结附带四个备选剧情选项",
+                            text = "每轮请求发送最近 N 轮原话（N 条 AI 回复与夹在其中的用户输入），更早的历史仅发送剧情总结",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
-                    Switch(
-                        checked = conversation?.storyBranches == true,
-                        onCheckedChange = { vm.setStoryBranches(it) },
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                Text("发送对话轮次", style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "每轮请求发送最近 N 轮原话（N 条 AI 回复与夹在其中的用户输入），" +
-                        "更早的历史仅发送剧情总结",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = storyRoundsText,
-                        onValueChange = { input ->
-                            storyRoundsText = input.filter { char -> char.isDigit() }.take(2)
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .onFocusChanged { focusState ->
-                                if (storyRoundsFocused && !focusState.isFocused) {
-                                    commitStoryRounds()
-                                }
-                                storyRoundsFocused = focusState.isFocused
-                            },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        label = { Text("1 ~ 10") },
-                    )
-                    TextButton(onClick = commitStoryRounds) {
-                        Text("保存")
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Text("剧情总结模型", style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "剧情总结（含剧情分支）请求可选用其他预设（使用该预设的 API 与模型），默认跟随主预设",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(6.dp))
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = { storyPresetMenuExpanded = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = storyPresetName,
-                            modifier = Modifier.weight(1f),
-                            textAlign = TextAlign.Start,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = storyPresetMenuExpanded,
-                        onDismissRequest = { storyPresetMenuExpanded = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("跟随主预设") },
-                            onClick = {
-                                storyPresetMenuExpanded = false
-                                vm.setStoryPreset(null)
-                            },
-                        )
-                        presets.forEach { preset ->
-                            DropdownMenuItem(
-                                text = { Text(preset.name) },
-                                onClick = {
-                                    storyPresetMenuExpanded = false
-                                    vm.setStoryPreset(preset.id)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = storyRoundsText,
+                                onValueChange = { input ->
+                                    storyRoundsText = input.filter { char -> char.isDigit() }.take(2)
                                 },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .onFocusChanged { focusState ->
+                                        if (storyRoundsFocused && !focusState.isFocused) {
+                                            commitStoryRounds()
+                                        }
+                                        storyRoundsFocused = focusState.isFocused
+                                    },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                label = { Text("1 ~ 10") },
                             )
+                            TextButton(onClick = commitStoryRounds) {
+                                Text("保存")
+                            }
                         }
                     }
+                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("剧情总结模型", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "剧情总结（含剧情分支）请求可选用其他预设，默认跟随主预设",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        PresetDropdownField(
+                            selectedName = storyPresetName,
+                            defaultLabel = "跟随主预设",
+                            presets = presets,
+                            onSelect = vm::setStoryPreset,
+                        )
+                    }
                 }
-                HorizontalDivider()
-                Spacer(Modifier.height(12.dp))
             }
 
-            Text("用户称呼（{{user}}）", style = MaterialTheme.typography.titleSmall)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "发送消息时，提示词与聊天记录中的 {{user}} 会被替换为这里的称呼",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = userNameText,
-                    onValueChange = { input -> userNameText = input.take(30) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .onFocusChanged { focusState ->
-                            if (userNameFieldFocused && !focusState.isFocused) {
-                                commitUserName()
-                            }
-                            userNameFieldFocused = focusState.isFocused
-                        },
-                    singleLine = true,
-                    placeholder = { Text("用户") },
+            // 6) 导出角色卡
+            SettingsSectionCard(title = "导出角色卡") {
+                Text(
+                    text = "导出为酒馆 V3 角色卡 JSON（UTF-8，美化缩进）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                TextButton(onClick = commitUserName) {
-                    Text("保存")
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            Text("世界书扫描条数", style = MaterialTheme.typography.titleSmall)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "参与关键词扫描的历史消息条数，0 表示关闭扫描",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = scanText,
-                    onValueChange = { input ->
-                        scanText = input.filter { char -> char.isDigit() }.take(SCAN_COUNT_MAX_LENGTH)
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .onFocusChanged { focusState ->
-                            if (scanFieldFocused && !focusState.isFocused) {
-                                commitScanCount()
-                            }
-                            scanFieldFocused = focusState.isFocused
-                        },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    label = { Text("0 ~ 200") },
+                SettingsNavRow(
+                    title = "导出角色卡（JSON）",
+                    subtitle = "仅角色卡：名称、提示词与世界书，不含聊天记录",
+                    onClick = { vm.prepareExport(includeChat = false) },
                 )
-                TextButton(onClick = commitScanCount) {
-                    Text("保存")
-                }
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsNavRow(
+                    title = "导出角色卡+聊天记录（JSON）",
+                    subtitle = "角色卡 + 聊天记录与会话设置（仅本应用可完整导回）",
+                    onClick = { vm.prepareExport(includeChat = true) },
+                )
             }
-
-            Spacer(Modifier.height(16.dp))
-            Text("世界书递归深度", style = MaterialTheme.typography.titleSmall)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "命中的条目正文继续参与匹配的层数，0 表示不递归",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "当前深度：${depthValue.roundToInt()}",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Slider(
-                value = depthValue,
-                onValueChange = { value -> draggingDepth = value },
-                valueRange = 0f..5f,
-                steps = 4,
-                onValueChangeFinished = {
-                    val current = draggingDepth
-                        ?: (conversation?.recursionDepth ?: DEFAULT_RECURSION_DEPTH).toFloat()
-                    val rounded = current.roundToInt().coerceIn(0, 5)
-                    draggingDepth = null
-                    vm.setRecursionDepth(rounded)
-                },
-            )
-
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(8.dp))
-            Text("导出角色卡", style = MaterialTheme.typography.titleSmall)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "导出为酒馆 V3 角色卡 JSON（UTF-8，美化缩进）",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            SettingsEntryRow(
-                title = "导出角色卡（JSON）",
-                subtitle = "仅角色卡：名称、提示词与世界书，不含聊天记录",
-                onClick = { vm.prepareExport(includeChat = false) },
-            )
-            SettingsEntryRow(
-                title = "导出角色卡+聊天记录（JSON）",
-                subtitle = "角色卡 + 聊天记录与会话设置（仅本应用可完整导回）",
-                onClick = { vm.prepareExport(includeChat = true) },
-            )
-        }
-    }
-}
-
-/** 会话设置页中的可点击设置项：主标题 + 副标题。 */
-@Composable
-private fun SettingsEntryRow(
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }

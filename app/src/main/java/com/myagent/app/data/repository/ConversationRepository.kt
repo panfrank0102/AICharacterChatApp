@@ -1,6 +1,7 @@
 package com.myagent.app.data.repository
 
 import com.myagent.app.data.db.dao.ConversationDao
+import com.myagent.app.data.db.dao.ConversationWithPreview
 import com.myagent.app.data.db.entity.ConversationEntity
 import com.myagent.app.domain.statusbar.StatusBlockParser
 import com.myagent.app.domain.statusbar.StatusTemplate
@@ -11,10 +12,16 @@ import kotlinx.coroutines.flow.Flow
  *
  * 会话标题的自动生成依赖消息内容，因此不在此处实现，由 ChatRepository 在发送流程中完成。
  */
-class ConversationRepository(private val dao: ConversationDao) {
+class ConversationRepository(
+    private val dao: ConversationDao,
+    private val onDeleteAvatar: (String) -> Unit = {},
+) {
 
     /** 观察全部会话（按更新时间倒序）。 */
     fun observeAll(): Flow<List<ConversationEntity>> = dao.observeAll()
+
+    /** 观察全部会话及各自最新一条消息预览（按更新时间倒序）。 */
+    fun observeAllWithPreview(): Flow<List<ConversationWithPreview>> = dao.observeAllWithPreview()
 
     /** 观察指定会话。 */
     fun observeById(id: Long): Flow<ConversationEntity?> = dao.observeById(id)
@@ -59,6 +66,7 @@ class ConversationRepository(private val dao: ConversationDao) {
         storyPresetId: Long? = null,
         statusTemplate: String = "",
         statusStripTags: String = "",
+        avatarPath: String = "",
     ): Long {
         val now = System.currentTimeMillis()
         return dao.insert(
@@ -81,6 +89,7 @@ class ConversationRepository(private val dao: ConversationDao) {
                 storyPresetId = storyPresetId,
                 statusTemplate = statusTemplate,
                 statusStripTags = statusStripTags,
+                avatarPath = avatarPath,
                 createdAt = now,
                 updatedAt = now,
             ),
@@ -164,8 +173,12 @@ class ConversationRepository(private val dao: ConversationDao) {
         dao.update(existing.copy(updatedAt = System.currentTimeMillis()))
     }
 
-    /** 删除会话；消息与世界书条目依赖数据库外键级联删除。 */
+    /** 删除会话；消息与世界书条目依赖数据库外键级联删除，并顺手清理本地头像文件。 */
     suspend fun delete(id: Long) {
+        val avatarPath = dao.getById(id)?.avatarPath.orEmpty()
         dao.deleteById(id)
+        if (avatarPath.isNotBlank()) {
+            onDeleteAvatar(avatarPath)
+        }
     }
 }

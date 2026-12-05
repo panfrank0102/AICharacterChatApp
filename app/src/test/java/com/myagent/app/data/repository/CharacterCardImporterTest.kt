@@ -1,6 +1,7 @@
 package com.myagent.app.data.repository
 
 import com.myagent.app.data.db.dao.ConversationDao
+import com.myagent.app.data.db.dao.ConversationWithPreview
 import com.myagent.app.data.db.dao.MessageDao
 import com.myagent.app.data.db.dao.WorldBookDao
 import com.myagent.app.data.db.entity.ConversationEntity
@@ -226,6 +227,9 @@ class CharacterCardImporterTest {
         fun find(id: Long): ConversationEntity? = items.firstOrNull { it.id == id }
 
         override fun observeAll(): Flow<List<ConversationEntity>> = flowOf(items.toList())
+
+        override fun observeAllWithPreview(): Flow<List<ConversationWithPreview>> =
+            flowOf(items.map { ConversationWithPreview(it) })
 
         override fun observeById(id: Long): Flow<ConversationEntity?> = flowOf(find(id))
 

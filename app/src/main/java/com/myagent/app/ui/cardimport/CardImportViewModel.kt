@@ -3,26 +3,34 @@ package com.myagent.app.ui.cardimport
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.myagent.app.data.repository.CharacterCardImporter
+import com.myagent.app.data.storage.AvatarStorage
 import com.myagent.app.domain.import.CharacterCard
 import com.myagent.app.ui.AppGraph
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 角色卡导入预览页的 ViewModel。
  *
- * 读取 [ImportState] 中暂存的角色卡，并对外提供提示词预览、世界书统计与导入执行能力。
+ * 读取 [ImportState] 中暂存的角色卡与 PNG 头像字节，对外提供提示词预览、世界书统计与导入执行能力。
  * 仓库默认取自 [AppGraph]，因此界面层可直接用无参 `viewModel()` 创建，测试时可注入假实现。
  *
  * @param importer 角色卡导入器，默认使用 [AppGraph] 中的单例
+ * @param avatarSaver 把 PNG 字节压缩保存到本地并返回路径的函数（默认使用 [AvatarStorage.saveFromBytes]）
  */
 class CardImportViewModel(
     private val importer: CharacterCardImporter = AppGraph.characterCardImporter,
+    private val avatarSaver: (ByteArray) -> String = AvatarStorage::saveFromBytes,
 ) : ViewModel() {
 
     /** 待导入的角色卡；没有暂存卡片时为 null。 */
     val card: StateFlow<CharacterCard?> = MutableStateFlow(ImportState.pendingCard)
+
+    /** 待导入 PNG 角色卡的原图字节（供预览）；纯 JSON 卡为 null。 */
+    val avatarBytes: StateFlow<ByteArray?> = MutableStateFlow(ImportState.pendingAvatarBytes)
 
     /** 导入后将写入会话的系统提示词预览。 */
     val promptPreview: String
@@ -47,13 +55,8 @@ class CardImportViewModel(
     /**
      * 执行导入。
      *
-     * 导入成功后清空 [ImportState] 中的暂存卡片，并把新会话 id 交给 onDone 回调；
-     * 失败时把错误信息写入 [error] 供界面用 Snackbar 展示。
-     *
-     * @param selectedGreetingIndexes 选中的备用开场白下标
-     * @param customOpening 自定义开场白内容，空白表示不插入
-     * @param storyEnhancement 是否为新会话开启剧情增强（创建后不可更改）
-     * @param onDone 导入成功的回调，参数为新建会话 id
+     * 若暂存了 PNG 头像字节，先在 IO 线程压缩落盘，再把路径写入新建会话；
+     * 导入成功后清空 [ImportState] 中的暂存状态。
      */
     fun import(
         selectedGreetingIndexes: Set<Int>,
@@ -66,15 +69,23 @@ class CardImportViewModel(
             error.value = null
             try {
                 val currentCard = card.value ?: return@launch
+                val rawAvatar = avatarBytes.value
+                val savedAvatarPath = if (rawAvatar != null) {
+                    withContext(Dispatchers.IO) { avatarSaver(rawAvatar) }
+                } else {
+                    ""
+                }
                 val result = importer.import(
                     CharacterCardImporter.Options(
                         card = currentCard,
                         selectedGreetingIndexes = selectedGreetingIndexes,
                         customOpening = customOpening,
                         storyEnhancement = storyEnhancement,
+                        avatarPath = savedAvatarPath,
                     ),
                 )
                 ImportState.pendingCard = null
+                ImportState.pendingAvatarBytes = null
                 onDone(result.conversationId)
             } catch (e: Exception) {
                 error.value = e.message ?: "导入失败"

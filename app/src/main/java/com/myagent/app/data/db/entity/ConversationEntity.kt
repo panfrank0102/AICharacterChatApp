@@ -64,6 +64,9 @@ data class ConversationEntity(
     /** 状态栏优化·正文里需要额外剔除的标签名（逗号/换行分隔，如 "status"）；空串表示只剔除 StatusBlock。 */
     @ColumnInfo(name = "status_strip_tags")
     val statusStripTags: String = "",
+    /** 角色头像本地路径（导入 PNG 角色卡时自动压缩落盘）；空串表示使用默认首字头像。 */
+    @ColumnInfo(name = "avatar_path")
+    val avatarPath: String = "",
     @ColumnInfo(name = "created_at")
     val createdAt: Long,
     @ColumnInfo(name = "updated_at")
