@@ -71,10 +71,12 @@ class CharacterCardImporter(
         val card = options.card
         val title = card.name.trim().ifBlank { FALLBACK_TITLE }
         val book = card.worldBook
+        val savedSettings = card.chat?.settings
         val chat = card.chat?.takeIf { messages -> messages.messages.isNotEmpty() }
 
-        // 卡片带聊天记录时，以记录中的会话设置为准；否则沿用原有规则（角色书声明 → 默认值）。
-        val settings = chat?.settings
+        // 卡片带本应用扩展设置（无论是聊天记录导出卡还是 AI 自动适配卡）时，优先采用其中的推荐设置；
+        // storyEnhancement 仅在恢复聊天记录时强锁定，纯适配卡仍遵循用户导入页勾选。
+        val settings = savedSettings
         val scanCount = if (settings != null) {
             settings.scanCount.coerceIn(MIN_SCAN_COUNT, MAX_SCAN_COUNT)
         } else {
@@ -100,7 +102,7 @@ class CharacterCardImporter(
             statusBodyInstruction = settings?.statusBodyInstruction ?: "",
             statusBarInstruction = settings?.statusBarInstruction ?: "",
             statusForceNoThinking = settings?.statusForceNoThinking ?: false,
-            storyEnhancement = settings?.storyEnhancement ?: options.storyEnhancement,
+            storyEnhancement = if (chat != null) settings?.storyEnhancement ?: false else options.storyEnhancement,
             storyBranches = settings?.storyBranches ?: false,
             storyRounds = (settings?.storyRounds ?: DEFAULT_STORY_ROUNDS)
                 .coerceIn(MIN_STORY_ROUNDS, MAX_STORY_ROUNDS),

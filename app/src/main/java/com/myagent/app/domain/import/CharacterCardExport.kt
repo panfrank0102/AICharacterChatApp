@@ -132,6 +132,78 @@ object CharacterCardBuilder {
         return EXPORT_JSON.encodeToString(CardEnvelope.serializer(), card)
     }
 
+    /**
+     * 组装「AI 自动适配后的角色卡」V3 JSON：
+     * - 完整保留角色卡名称、创作者、版本、前后置提示词、开场白（firstMes + alternateGreetings）与世界书；
+     * - 将推荐的会话配置（含状态栏优化、自定义 StatusTemplate、剔除标签、扫描参数）写入 `extensions.myagent_chat.settings`
+     *   （`messages` 为空），重新导入本应用时可零配置自动恢复状态栏与扫描参数；
+     * - 自动丢弃原卡中本应用不支持的酒馆前端扩展脚本（`tavern_helper`、`regex_scripts` 等）。
+     */
+    fun buildAdaptedCardJson(
+        card: CharacterCard,
+        settings: CharacterCardChatSettings,
+    ): String {
+        val wbEntries = card.worldBook?.entries.orEmpty()
+        val book = if (wbEntries.isEmpty()) {
+            null
+        } else {
+            CharacterBookData(
+                name = card.worldBook?.name?.ifBlank { card.name } ?: card.name,
+                scanDepth = settings.scanCount,
+                recursiveScanning = settings.recursionDepth > 0,
+                entries = wbEntries.mapIndexed { index, entry ->
+                    val prio = entry.priority ?: 10
+                    BookEntryData(
+                        id = index + 1,
+                        keys = entry.keys,
+                        secondaryKeys = entry.secondaryKeys,
+                        comment = entry.comment,
+                        name = entry.comment,
+                        content = entry.content,
+                        constant = entry.constant,
+                        selective = entry.keys.isNotEmpty(),
+                        priority = prio,
+                        insertionOrder = entry.insertionOrder ?: prio,
+                        enabled = entry.enabled,
+                        caseSensitive = entry.caseSensitive,
+                    )
+                },
+            )
+        }
+
+        val extensions = JsonObject(
+            mapOf(
+                CHAT_EXTENSION_KEY to EXPORT_JSON.encodeToJsonElement(
+                    ChatExtensionData(
+                        settings = SettingsData.from(settings),
+                        messages = emptyList(),
+                    ),
+                ),
+            ),
+        )
+
+        val envelope = CardEnvelope(
+            spec = SPEC,
+            specVersion = SPEC_VERSION,
+            data = CardData(
+                name = card.name,
+                description = card.description,
+                personality = card.personality,
+                scenario = card.scenario,
+                firstMes = card.firstMes,
+                mesExample = card.mesExample,
+                systemPrompt = card.systemPrompt,
+                postHistoryInstructions = card.postHistoryInstructions,
+                creator = card.creator,
+                characterVersion = card.characterVersion,
+                alternateGreetings = card.alternateGreetings,
+                characterBook = book,
+                extensions = extensions,
+            ),
+        )
+        return EXPORT_JSON.encodeToString(CardEnvelope.serializer(), envelope)
+    }
+
     /** V3 外层包装。 */
     @Serializable
     private data class CardEnvelope(

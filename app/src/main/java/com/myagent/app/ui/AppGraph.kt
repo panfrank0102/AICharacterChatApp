@@ -12,6 +12,7 @@ import com.myagent.app.data.repository.MessageRepository
 import com.myagent.app.data.repository.PresetRepository
 import com.myagent.app.data.repository.SettingsRepository
 import com.myagent.app.data.repository.WorldbookRepository
+import com.myagent.app.domain.adapter.CardAdaptationEngine
 import com.myagent.app.network.ChatApi
 import com.myagent.app.network.OpenAiClient
 
@@ -77,5 +78,10 @@ object AppGraph {
             worldbookRepository = worldbookRepository,
             messageRepository = messageRepository,
         )
+    }
+
+    /** 角色卡多阶段 AI 自动适配引擎。 */
+    val cardAdaptationEngine: CardAdaptationEngine by lazy {
+        CardAdaptationEngine(chatApi)
     }
 }
